@@ -3,8 +3,30 @@ import sys
 import os.path
 import configparser
 
+# the settings that are kept in the ini file: name -> (default value, type)
+_SAVED_SETTINGS = {
+    "searchinsubfolders": (False, "bool"),
+    "confirmdelete": (True, "bool"),
+    "gzipinsteadofdelete": (False, "bool"),
+    "savesettings": (True, "bool"),
+    "showbuttons": (True, "bool"),
+    "filenameonthumbnail": (False, "bool"),
+    "thumbnailsize": (150, "int"),
+    "upscalethumbnails": (False, "bool"),
+    "startupfolder": ("", "str"),
+    "findergeometry": ("1200x800+0+0", "str"),
+    "viewergeometry": ("1200x800+50+0", "str"),
+    "restoremovefolders": (False, "bool"),
+    "smartzoomtofit": (False, "bool"),
+    # the number of images that is loaded and shown at a time
+    "maxthumbnails": (300, "int"),
+}
+_NUM_FOLDERS = 3
+_FOLDED_SUFFIX = "_folded"
+_SECTION = "simimg"
 
-def str2bool(S):
+
+def str2bool(string):
     """convert a string to a boolean
     we use only the first letter"""
     return {
@@ -18,100 +40,72 @@ def str2bool(S):
         "Y": True,
         "t": True,
         "T": True,
-    }[S[0]]
+    }[string[0]]
 
 
 class Configuration():
     " Object that can initialise, change and inform about App configuration"
 
-    def __init__(self, ScriptPath=None):
+    def __init__(self, script_path=None):
         # The path of the appdata and ini file
-        ConfigPath = os.path.join(
+        config_path = os.path.join(
             os.environ.get("APPDATA") or
             os.environ.get("XDG_CONFIG_HOME") or
-            os.path.join(os.environ["HOME"], ".config"),
+            os.path.join(os.path.expanduser("~"), ".config"),
             "simimg"
         )
-        self.IniPath = os.path.join(ConfigPath, "simimg.ini")
+        self.ini_path = os.path.join(config_path, "simimg.ini")
 
         # dict to store all settings
-        self.ConfigurationDict = {}
+        self.configuration_dict = {}
         self.set("cmdlinearguments", sys.argv[1:])
-        self.set("iconpath", os.path.join(ScriptPath, "icons"))
-        self.set("databasename", os.path.join(ConfigPath, "simimg.db"))
+        self.set("iconpath", os.path.join(script_path, "icons"))
+        self.set("databasename", os.path.join(config_path, "simimg.db"))
 
-        self._setDefaultConfiguration()
-        self._readConfiguration()
+        self._set_default_configuration()
+        self._read_configuration()
 
-    def _setDefaultConfiguration(self):
+    def _set_default_configuration(self):
         "Default configuration parameters"
-        # not yet? configurable
-        self.set("maxthumbnails", 300)
-        self.set("channeltoshow", "default")
-        self.set("numfolders", 3)
+        # not saved
+        self.set("channeltoshow", "Default")
+        self.set("numfolders", _NUM_FOLDERS)
 
         # can be overwritten from ini file
-        self.set("searchinsubfolders", False)
-        self.set("confirmdelete", True)
-        self.set("gzipinsteadofdelete", False)
-        self.set("savesettings", True)
-        self.set("showbuttons", True)
-        self.set("filenameonthumbnail", False)
-        self.set("thumbnailsize", 150)
-        self.set("upscalethumbnails", False)
-        self.set("startupfolder", "")
-        self.set("findergeometry", "1200x800+0+0")
-        self.set("viewergeometry", "1200x800+50+0")
-        self.set("restoremovefolders", False)
-        self.set("smartzoomtofit", False)
-        for i in range(1, self.get("numfolders")+1):
+        for name, (default, _) in _SAVED_SETTINGS.items():
+            self.set(name, default)
+        for i in range(1, _NUM_FOLDERS+1):
             self.set("folder"+str(i), "")
 
-    def _readConfiguration(self):
+    def _read_configuration(self):
         """Function to get configurable parameters from SimImg.ini."""
         config = configparser.ConfigParser(converters={"strbool": str2bool})
-        if config.read(self.IniPath):
-            default = config["simimg"]
-            doRecursive = default.getstrbool("searchinsubfolders", "no")
-            confirmdelete = default.getstrbool("confirmdelete", "yes")
-            doGzip = default.getstrbool("gzipinsteadofdelete", "no")
-            savesettings = default.getstrbool("savesettings", "yes")
-            showbuttons = default.getstrbool("showbuttons", "yes")
-            filenameonthumbnail = default.getstrbool("filenameonthumbnail", "no")
-            thumbSize = default.getint("thumbnailsize", 150)
-            doUpscaleThumbnails = default.getstrbool("upscalethumbnails", "no")
-            startupDir = default.get("startupfolder", ".")
-            finderGeometry = default.get("findergeometry", "1200x800+0+0")
-            viewerGeometry = default.get("viewergeometry", "1200x800+50+0")
-            restoremovefolders = default.getstrbool("restoremovefolders", "no")
-            smartzoomtofit = default.getstrbool("smartzoomtofit", "no")
-            # store read values in ConfigurationDict
-            self.set("searchinsubfolders", doRecursive)
-            self.set("confirmdelete", confirmdelete)
-            self.set("gzipinsteadofdelete", doGzip)
-            self.set("savesettings", savesettings)
-            self.set("showbuttons", showbuttons)
-            self.set("filenameonthumbnail", filenameonthumbnail)
-            self.set("thumbnailsize", thumbSize)
-            self.set("upscalethumbnails", doUpscaleThumbnails)
-            self.set("startupfolder", startupDir)
-            self.set("findergeometry", finderGeometry)
-            self.set("viewergeometry", viewerGeometry)
-            self.set("restoremovefolders", restoremovefolders)
-            self.set("smartzoomtofit", smartzoomtofit)
+        if not config.read(self.ini_path) or _SECTION not in config:
+            return
+        section = config[_SECTION]
 
-            # restore move folders enabled
-            if restoremovefolders:
-                for i in range(1, self.get("numfolders")+1):
-                    self.set("folder"+str(i), default.get("folder"+str(i), ""))
+        readers = {"bool": section.getstrbool, "int": section.getint, "str": section.get}
+        for name, (default, kind) in _SAVED_SETTINGS.items():
+            try:
+                self.set(name, readers[kind](name, default))
+            except (ValueError, KeyError, IndexError):
+                # an invalid value in the ini file: keep the default
+                pass
 
-            # restore folded folder state
-            for k in default.keys():
-                if k[-7:] == "_folded":
-                    is_folded = default.getstrbool(k, "no")
-                    self.set(k, is_folded)
+        # restore move folders enabled
+        if self.get("restoremovefolders"):
+            for i in range(1, _NUM_FOLDERS+1):
+                self.set("folder"+str(i), section.get("folder"+str(i), ""))
 
-    def writeConfiguration(self):
+        # restore folded folder state
+        for key in section.keys():
+            if key.endswith(_FOLDED_SUFFIX):
+                try:
+                    self.set(key, section.getstrbool(key, False))
+                except (ValueError, KeyError, IndexError):
+                    pass
+
+    def write_configuration(self):
         "save configuration info"
 
         # save settings disabled
@@ -119,39 +113,26 @@ class Configuration():
             return
 
         config = configparser.ConfigParser()
-        config["simimg"] = {
-            "searchinsubfolders": self.get("searchinsubfolders"),
-            "confirmdelete": self.get("confirmdelete"),
-            "gzipinsteadofdelete": self.get("gzipinsteadofdelete"),
-            "savesettings": self.get("savesettings"),
-            "showbuttons": self.get("showbuttons"),
-            "filenameonthumbnail": self.get("filenameonthumbnail"),
-            "thumbnailsize": self.get("thumbnailsize"),
-            "upscalethumbnails": self.get("upscalethumbnails"),
-            "startupfolder": self.get("startupfolder"),
-            "findergeometry": self.get("findergeometry"),
-            "viewergeometry": self.get("viewergeometry"),
-            "restoremovefolders": self.get("restoremovefolders"),
-            "smartzoomtofit": self.get("smartzoomtofit"),
-        }
-        for i in range(1, self.get("numfolders")+1):
-            config["simimg"].update({"folder"+str(i): self.get("folder"+str(i))})
+        config[_SECTION] = {name: self.get(name) for name in _SAVED_SETTINGS}
+        for i in range(1, _NUM_FOLDERS+1):
+            config[_SECTION]["folder"+str(i)] = self.get("folder"+str(i))
 
         # add the folding state of the condition modules
         folding_dict = self.get("folding_dict")
         if isinstance(folding_dict, dict):
             for k, v in folding_dict.items():
-                config["simimg"].update({f"{k}_folded": str(v)})
+                config[_SECTION][f"{k}{_FOLDED_SUFFIX}"] = str(v)
 
-        with open(self.IniPath, "w", encoding="utf-8") as configfile:
+        os.makedirs(os.path.dirname(self.ini_path), exist_ok=True)
+        with open(self.ini_path, "w", encoding="utf-8") as configfile:
             config.write(configfile)
 
     def get(self, parameter):
         "Return one value of the configuration"
-        if parameter not in self.ConfigurationDict:
+        if parameter not in self.configuration_dict:
             return None
-        return self.ConfigurationDict[parameter]
+        return self.configuration_dict[parameter]
 
     def set(self, param, value):
         "Add/Change a configuration parameter"
-        self.ConfigurationDict[param] = value
+        self.configuration_dict[param] = value

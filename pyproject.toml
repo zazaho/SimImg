@@ -1,6 +1,6 @@
 [project]
 name = "simimg"
-version = "0.9.11"
+version = "0.9.14"
 description = "Similar Image Finder"
 authors = [
     { name = "sacha", email = "sachahony@gmail.com" },
@@ -9,7 +9,7 @@ authors = [
 dependencies = [
     "Pillow",
 ]
-requires-python = ">=3"
+requires-python = ">=3.10"
 readme = "README.md"
 classifiers = [
     "License :: OSI Approved :: MIT License",

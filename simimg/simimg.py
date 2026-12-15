@@ -11,7 +11,7 @@ import simimg.classes.scrollframe as SF
 class simim_app(tk.Tk):
     """ Main window for sorting and managing pictures"""
 
-    def __init__(self, ScriptPath=None):
+    def __init__(self, script_path=None):
         # do what any TK app does
         super().__init__()
 
@@ -20,15 +20,15 @@ class simim_app(tk.Tk):
         # working of the App.
 
         # Object that hold configuration database
-        self.Cfg = CONF.Configuration(ScriptPath=ScriptPath)
+        self.cfg = CONF.Configuration(script_path=script_path)
 
         self.title("Similar Image Finder")
         self.tk.call("wm", "iconphoto", self._w,
                      tk.PhotoImage(
-                         file=os.path.join(self.Cfg.get("iconpath"), "simimg.png")
+                         file=os.path.join(self.cfg.get("iconpath"), "simimg.png")
                      )
                      )
-        self.geometry(self.Cfg.get("findergeometry"))
+        self.geometry(self.cfg.get("findergeometry"))
 
         # ttk widget style section
         style = ttk.Style()
@@ -61,20 +61,20 @@ class simim_app(tk.Tk):
                         font=("", 11),
                         )
 
-        self.Statusbar = ttk.Label(self, text="...", relief="sunken")
-        self.Statusbar.pack(side="bottom", fill="x")
-        self.ModulePane = ttk.Frame(self)
-        self.ModulePane.pack(side="left", fill="y")
-        self.ThumbPane = SF.ScrollFrame(self)
-        self.ThumbPane.pack(side="right", fill="both", expand=True)
+        self.statusbar = ttk.Label(self, text="...", relief="sunken")
+        self.statusbar.pack(side="bottom", fill="x")
+        self.module_pane = ttk.Frame(self)
+        self.module_pane.pack(side="left", fill="y")
+        self.thumb_pane = SF.ScrollFrame(self)
+        self.thumb_pane.pack(side="right", fill="both", expand=True)
         # The object responsible for dealing with the data
         # and the display of those data
-        self.Ctrl = CTRL.Controller(self)
+        self.ctrl = CTRL.Controller(self)
 
 
 def main():
     scriptpath = os.path.join(os.path.dirname(os.path.realpath(__file__)))
-    app = simim_app(ScriptPath=scriptpath)
+    app = simim_app(script_path=scriptpath)
     app.mainloop()
 
 

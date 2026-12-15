@@ -6,121 +6,96 @@ from tkinter import ttk
 class ImageFrame(ttk.Frame):
     " A frame that holds one image thumbnail with its buttons"
 
-    def __init__(self, parent, checksum=None, Ctrl=None, X=None, Y=None):
+    def __init__(self, parent, grid):
         super().__init__(parent)
 
-        self.checksum = checksum
+        self.checksum = None
         self.selected = False
-        self.X = X
-        self.Y = Y
+        self.x = None
+        self.y = None
 
-        self._Ctrl = Ctrl
-        self._tSize = Ctrl.Cfg.get("thumbnailsize")
+        self._grid = grid
+        self._shown = None
+        self._photo = None
         self._text = None
         self._backtext = None
 
-        self._thumbCanvas = tk.Canvas(
-            self,
-            width=self._tSize,
-            height=self._tSize
-        )
-        self._thumbCanvas.defBgClr = self._thumbCanvas.cget("background")
-        self._thumbCanvas.selBgClr = "blue"
-        self._thumbCanvas.bind("<Button-1>", self._click)
+        self._thumb_canvas = tk.Canvas(self)
+        self._def_bg_clr = self._thumb_canvas.cget("background")
+        self._sel_bg_clr = "blue"
+        self._thumb_canvas.bind("<Button-1>", self._click)
+        self._thumb_canvas.pack(side="top")
 
-        self._thumbCanvas.pack(side="top")
-        self._thumbCanvas.config(highlightthickness=1)
-        self._hideButton = ttk.Button(
+        self._hide_button = self._make_button("Hide", grid.hide_checksums)
+        self._move_button = self._make_button("Move", grid.move_checksums)
+        self._delete_button = self._make_button("Delete", grid.delete_checksums)
+
+    def _make_button(self, text, action):
+        return ttk.Button(
             self,
-            text="Hide",
-            command=self._hide,
+            text=text,
+            command=lambda: action([self.checksum]),
             style="Thumb.TButton"
         )
-        self._moveButton = ttk.Button(
-            self,
-            text="Move",
-            command=self._move,
-            style="Thumb.TButton"
+
+    def show(self, record, photo, x, y):
+        "Show this image at position x, y of the grid, not selected"
+        self.x = x
+        self.y = y
+        self.checksum = record.checksum
+        self.set_selected(False)
+        self.grid(column=x, row=y)
+        tsize = self._grid.cfg.get("thumbnailsize")
+        # nothing to redraw if it shows the same already
+        shown = (record.checksum, tuple(record.paths), id(photo), tsize)
+        if shown != self._shown:
+            self._create_thumb_content(record, photo, tsize)
+            self._shown = shown
+        self.show_optional_elements()
+
+    def _create_thumb_content(self, record, photo, tsize):
+        self._photo = photo
+        self._thumb_canvas.delete("all")
+        self._thumb_canvas.config(width=tsize, height=tsize)
+        self._thumb_canvas.create_image(
+            tsize/2,
+            tsize/2,
+            anchor="center",
+            image=photo
         )
-        self._deleteButton = ttk.Button(
-            self,
-            text="Delete",
-            command=self._delete,
-            style="Thumb.TButton"
+        self._text = self._thumb_canvas.create_text(
+            tsize/2,
+            tsize,
+            anchor="s",
+            text=record.file_name,
         )
-        self.createThumbContent()
-        self.showOptionalElements()
+        self._backtext = self._thumb_canvas.create_rectangle(
+            self._thumb_canvas.bbox(self._text),
+            fill=self._def_bg_clr,
+            width=0,
+        )
+        self._thumb_canvas.tag_lower(self._backtext, self._text)
+        # images that exist as several files have a green border
+        self._thumb_canvas.config(
+            highlightthickness=1,
+            highlightbackground="green" if record.has_copies else self._def_bg_clr,
+        )
 
-    def createThumbContent(self):
-        self._tSize = self._Ctrl.Cfg.get("thumbnailsize")
-        self._thumbCanvas.delete("all")
-        self._thumbCanvas.config(width=self._tSize, height=self._tSize)
-        if self.checksum:
-            self._thumbCanvas.create_image(
-                self._tSize/2,
-                self._tSize/2,
-                anchor="center",
-                image=self._Ctrl.FODict[self.checksum][0].thumbnail()
-            )
-            self._text = self._thumbCanvas.create_text(
-                self._tSize/2,
-                self._tSize,
-                anchor="s",
-                text=self._Ctrl.FODict[self.checksum][0].fileName,
-            )
-            self._backtext = self._thumbCanvas.create_rectangle(
-                self._thumbCanvas.bbox(self._text),
-                fill=self._thumbCanvas.defBgClr,
-                width=0,
-            )
-            self._thumbCanvas.tag_lower(self._backtext, self._text)
+    def show_optional_elements(self):
+        state = "normal" if self._grid.cfg.get("filenameonthumbnail") else "hidden"
+        self._thumb_canvas.itemconfigure(self._text, state=state)
+        self._thumb_canvas.itemconfigure(self._backtext, state=state)
 
-            if len(self._Ctrl.FODict[self.checksum]) > 1:
-                self._thumbCanvas.config(highlightbackground="green", highlightthickness=1)
+        buttons = (self._hide_button, self._move_button, self._delete_button)
+        for button in buttons:
+            if self._grid.cfg.get("showbuttons"):
+                button.pack(side="left")
+            else:
+                button.pack_forget()
 
-    def showOptionalElements(self):
-        if self._Ctrl.Cfg.get("filenameonthumbnail"):
-            self._thumbCanvas.itemconfigure(self._text, state="normal")
-            self._thumbCanvas.itemconfigure(self._backtext, state="normal")
-        else:
-            self._thumbCanvas.itemconfigure(self._text, state="hidden")
-            self._thumbCanvas.itemconfigure(self._backtext, state="hidden")
-
-        if self._Ctrl.Cfg.get("showbuttons"):
-            self._hideButton.pack(side="left")
-            self._moveButton.pack(side="left")
-            self._deleteButton.pack(side="left")
-        else:
-            self._hideButton.pack_forget()
-            self._moveButton.pack_forget()
-            self._deleteButton.pack_forget()
-
-    def _hide(self):
-        for fo in self._Ctrl.FODict[self.checksum]:
-            fo.active = False
-            self._Ctrl.onChange()
-
-    def _move(self):
-        self._Ctrl.moveFOs(self._Ctrl.FODict[self.checksum])
-
-    def _delete(self):
-        self._Ctrl.deleteFOs(self._Ctrl.FODict[self.checksum])
-
-    def select(self, value):
+    def set_selected(self, value):
         self.selected = value
-        if self.selected:
-            self._thumbCanvas.config(bg=self._thumbCanvas.selBgClr)
-            self._Ctrl.lastSelectedXY = (self.X, self.Y)
-        else:
-            self._thumbCanvas.config(bg=self._thumbCanvas.defBgClr)
-            self._Ctrl.lastSelectedXY = None
-        self.focus_set()
+        self._thumb_canvas.config(bg=self._sel_bg_clr if value else self._def_bg_clr)
 
     def _click(self, event):
-        if (event.state & 0x4) != 0:
-            self._Ctrl.toggleSelectRow(self.Y, not self.selected)
-            return
-        if (event.state & 0x1) != 0:
-            self._Ctrl.selectRangeFromLastSelected(self.X, self.Y)
-            return
-        self.select(not self.selected)
+        self._grid.on_click(self, event)

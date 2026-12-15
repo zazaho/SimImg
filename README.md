@@ -134,7 +134,17 @@ The *Minus* button (![](simimg/icons/hide.png)) will hide all selected thumbnail
 
 The *Red-X* button (![](simimg/icons/delete.png)) will delete all selected thumbnails (Ctrl+d)
 
+The *Copy* button (![](simimg/icons/copy.png)) will copy all selected images to the folder selected in
+the Move / Copy panel (Ctrl+c). Existing files in that folder are never overwritten;
+a numeric suffix is added to the name of the copy instead.
+
 The *Two folder* button (![](simimg/icons/move.png)) will move the selected thumbnails (Ctrl+m)
+
+## Batches
+Only a limited number of images (300 by default, set `maxthumbnails` in the ini file to change it) is loaded and shown at a time to limit the memory use.
+The **<** and **>** buttons in the Batch panel (Ctrl+p, Ctrl+n) load another batch of files.
+Files are ordered by name, and similar images are searched for within the loaded batch.
+Hidden thumbnails stay hidden when you return to a batch.
 
 ## Photo organisation functions
 Because the Finder window is also a great way to get an overview, even
@@ -177,6 +187,11 @@ The follow actions are available in the viewer window:
 * e: toggle equalizing the image
 
 * g: toggle converting the image to grayscale
+
+* r, l: toggle rotating the image clockwise or counter-clockwise
+
+* S: save the rotation into the file without recompressing it (JPEG only,
+  needs `jpegtran` to be installed)
 
 * 1: move the file to the **first** move-target directory
 

@@ -1,86 +1,84 @@
 """ Module for show the viewer window """
+import os
+import shutil
+import subprocess
+import tempfile
 import tkinter as tk
-from copy import copy
+from dataclasses import dataclass
 from functools import partial
 from tkinter import messagebox as tkmessagebox
-from PIL.Image import ROTATE_270, ROTATE_90
-from PIL.ImageOps import autocontrast, equalize, grayscale, mirror
-from PIL.ImageEnhance import Brightness
 
+import simimg.utils.imageops as IO
 import simimg.utils.pillowplus as PP
 
-def _rotate_left(im):
-    return im.transpose(ROTATE_270)
-    
-def _rotate_right(im):
-    return im.transpose(ROTATE_90)
-    
-def _brighten(im):
-    return Brightness(im).enhance(1.2)
+_HAS_JPEGTRAN = shutil.which("jpegtran") is not None
+# (rotate_clockwise, rotate_counter_clockwise) -> clockwise angle for jpegtran
+_JPEGTRAN_ANGLES = {(True, False): "90", (False, True): "270", (True, True): "180"}
+# the wheel steps through these magnifications
+_ZOOM_FACTORS = {1: 2, 2: 3, 3: 4, 4: 10, 5: 20, 6: 100}
+_RESIZE_DELAY_MS = 100
+
+
+@dataclass
+class ShownImage:
+    "An image as it was prepared for the canvas"
+    photo: tk.PhotoImage
+    width: int
+    height: int
+    # the size of the canvas that the image was fitted to
+    target_width: int
+    target_height: int
+    ops: dict
+
 
 class Viewer(tk.Toplevel):
     "A viewer window to display the selected pictures"
 
-    def __init__(self, Fileinfo=None, Controller=None):
+    def __init__(self, records=None, controller=None):
         super().__init__()
 
-        self._checksums, self._filenames = map(list, zip(*Fileinfo))
+        self._records = list(records)
+        self._index = 0
+        self._ctrl = controller
 
-        self._Ctrl = Controller
+        self.geometry(self._ctrl.cfg.get("viewergeometry"))
+        self.protocol("WM_DELETE_WINDOW", self._exit_viewer)
 
-        self.geometry(self._Ctrl.Cfg.get("viewergeometry"))
-        self.protocol("WM_DELETE_WINDOW", self._exitViewer)
+        # per checksum: the operations that are on and the prepared image
+        self._ops = {}
+        self._shown = {}
+        # the full size image with the operations of the image that is shown
+        self._full_image = None
+        self._zoom_level = 0
+        self._zoom_img = None
+        self._zoom_img_id = None
+        self._resize_job = None
 
-        self._ImgDict = {}
-        self._ImgIndex = 0
-        # the pillow image object (not scaled photoimage)
-        self._Img = None
-        self._func_map = {
-            "contrast": autocontrast,
-            "equalize": equalize,
-            "grayscale": grayscale,
-            "flip": mirror,
-            "rotate_left": _rotate_left,
-            "rotate_right": _rotate_right,
-            "brighten": _brighten,
-        }
-        self._default_imageops = {k: "d" for k in self._func_map}
-        self._wantedImageOps = copy(self._default_imageops)
-        self._zoomLevelDict = {
-            1: 2,
-            2: 3,
-            3: 4,
-            4: 10,
-            5: 20,
-            6: 100,
+        self._key_dict = {
+            "space": self._show_next,
+            "n": self._show_next,
+            "Right": self._show_next,
+            "p": self._show_previous,
+            "Left": self._show_previous,
+            "d": self._delete_file,
+            "Delete": self._delete_file,
+            "h": self._show_help,
+            "m": self._move_file,
+            "c": partial(self._toggle_image_op, "contrast"),
+            "e": partial(self._toggle_image_op, "equalize"),
+            "f": partial(self._toggle_image_op, "flip"),
+            "g": partial(self._toggle_image_op, "grayscale"),
+            "r": partial(self._toggle_image_op, "rotate_clockwise"),
+            "l": partial(self._toggle_image_op, "rotate_counter_clockwise"),
+            "b": partial(self._toggle_image_op, "brighten"),
+            "F1": self._show_help,
+            "q": self._exit_viewer,
+            "Escape": self._exit_viewer
             }
-        self._zoomLevel = 0
-        self._zoomImg = None
-        self._zoomImgId = None
-
-        self._keyDict = {
-            "space": self._showNext,
-            "n": self._showNext,
-            "Right": self._showNext,
-            "p": self._showPrevious,
-            "Left": self._showPrevious,
-            "d": self._deleteFile,
-            "Delete": self._deleteFile,
-            "h": self._showHelp,
-            "m": self._moveFile,
-            "c": partial(self._toggleImageOp, opp="contrast"),
-            "e": partial(self._toggleImageOp, opp="equalize"),
-            "f": partial(self._toggleImageOp, opp="flip"),
-            "g": partial(self._toggleImageOp, opp="grayscale"),
-            "r": partial(self._toggleImageOp, opp="rotate_left"),
-            "l": partial(self._toggleImageOp, opp="rotate_right"),
-            "b": partial(self._toggleImageOp, opp="brighten"),
-            "F1": self._showHelp,
-            "q": self._exitViewer,
-            "Escape": self._exitViewer
-            }
-        for i in range(1, self._Ctrl.Cfg.get("numfolders")+1):
-            self._keyDict.update({str(i): lambda idx=i: self._moveFile(index=idx)})
+        if _HAS_JPEGTRAN:
+            self._key_dict["S"] = self._persist_rotation
+        for i in range(1, self._ctrl.cfg.get("numfolders")+1):
+            self._key_dict.update({str(i): lambda idx=i: self._move_file(index=idx)})
         self.bind("<Key>", self._key)
 
         self._canvas = tk.Canvas(self)
@@ -88,210 +86,225 @@ class Viewer(tk.Toplevel):
         self._canvas.update_idletasks()
         self._canvas.bind("<Button-1>", self._click)
         self._canvas.bind("<Button-3>", self._click)
-        self._canvas.bind("<Button-4>", self._changeZoom)
-        self._canvas.bind("<Button-5>", self._changeZoom)
-        self._canvas.bind("<MouseWheel>", self._changeZoom)
-        self._canvas.bind("<Motion>", self._showZoom)
+        self._canvas.bind("<Button-4>", self._change_zoom)
+        self._canvas.bind("<Button-5>", self._change_zoom)
+        self._canvas.bind("<MouseWheel>", self._change_zoom)
+        self._canvas.bind("<Motion>", self._show_zoom)
 
-        self.bind("<Configure>", self._showImage)
-        self._showImage()
+        self.bind("<Configure>", self._on_configure)
+        self._show_image()
 
-    def _fillImgDict(self, Index):
-        maxW = self._canvas.winfo_width()
-        maxH = self._canvas.winfo_height()
-        # check if this image already exists?
-        if Index in self._ImgDict:
-            File, Img, W, H, targetW, targetH, ImageOps = self._ImgDict[Index]
-            # if default set to the previous flipping state
-            for k, v in self._wantedImageOps.items():
-                if v == "d":
-                    self._wantedImageOps[k] = ImageOps[k]
-            # check if this image has the right dimensions.
-            # if the max-dimensions did not change, fine!
-            if ImageOps == self._wantedImageOps and targetW == maxW and targetH == maxH:
-                return
-            # if the dimensions did change,  but the image is:
-            # small than the old target and smaller than the new target
-            # no scaling was done and should be done, fine!
+    def destroy(self):
+        if self._resize_job:
+            self.after_cancel(self._resize_job)
+            self._resize_job = None
+        super().destroy()
+
+    @property
+    def _record(self):
+        return self._records[self._index]
+
+    def _ops_of(self, record):
+        return self._ops.setdefault(record.checksum, {})
+
+    def _prepare_image(self, record):
+        "The image of the record fitted to the canvas, made again only when needed"
+        max_w = self._canvas.winfo_width()
+        max_h = self._canvas.winfo_height()
+        ops = dict(self._ops_of(record))
+        smart_zoom = self._ctrl.cfg.get("smartzoomtofit")
+
+        shown = self._shown.get(record.checksum)
+        if shown and shown.ops == ops:
+            # if the canvas did not change, fine!
+            if shown.target_width == max_w and shown.target_height == max_h:
+                return shown
+            # if the canvas did change, but the image is smaller than the old and
+            # the new canvas no scaling was done and should be done, fine!
             if (
-                    ImageOps == self._wantedImageOps
-                    and W <= maxW
-                    and W <= targetW
-                    and H <= maxH
-                    and H <= targetH
-                    and not self._Ctrl.Cfg.get("smartzoomtofit")
+                    not smart_zoom
+                    and shown.width <= min(max_w, shown.target_width)
+                    and shown.height <= min(max_h, shown.target_height)
             ):
-                return
+                return shown
 
-        # if we get here, we need to create and image tuple
-        File = self._filenames[Index]
-        Img = PP.imageOpen(File)
-        for k, v in self._wantedImageOps.items():
-            if v == "y":
-                Img = self._func_map[k](Img)
-            else:
-                self._wantedImageOps[k] = "n"
-        self._Img = Img
-        W = Img.size[0]
-        H = Img.size[1]
+        img = IO.apply_ops(PP.image_open(record.path), ops)
+        self._full_image = img
+        width, height = img.size
         # scale down if too large
         # scale up if smartzoomtofit and smaller than the window but not too small
         if (
-                (W > maxW or H > maxH)
-                or
-                (
-                    self._Ctrl.Cfg.get("smartzoomtofit")
-                    and W > 0.3 * maxW
-                    and H > 0.3 * maxH
-                )
+                (width > max_w or height > max_h)
+                or (smart_zoom and width > 0.3 * max_w and height > 0.3 * max_h)
         ):
-            Img = PP.imageResizeToFit(Img, maxW, maxH)
-        self._ImgDict[Index] = (File, PP.TkPhotoImage(Img), W, H, maxW, maxH, copy(self._wantedImageOps))
+            img = PP.image_resize_to_fit(img, max_w, max_h)
+        shown = ShownImage(PP.tk_photo_image(img), width, height, max_w, max_h, ops)
+        self._shown[record.checksum] = shown
+        return shown
 
-    # clicks
-    def _click(self, event):
-        if event.num == 1:
-            self._showNext()
-        else:
-            self._showPrevious()
-
-    # keys
-    def _key(self, event):
-        if event.keysym not in self._keyDict:
-            return
-        self._keyDict[event.keysym]()
-
-    def _showImage(self, *args):
+    def _show_image(self, *args):
         self._canvas.delete("all")
-        # unset the Image object
-        self._Img = None
-        # reset the zoom level
-        self._zoomLevel = 0
-        self._fillImgDict(self._ImgIndex)
-
+        self._full_image = None
+        self._zoom_level = 0
+        shown = self._prepare_image(self._record)
         self._canvas.create_image(
             self._canvas.winfo_width()/2,
             self._canvas.winfo_height()/2,
             anchor="center",
-            image=self._ImgDict[self._ImgIndex][1],
+            image=shown.photo,
         )
-        self.title(
-            f"Similar Image Viewer: {self._ImgDict[self._ImgIndex][0]} --- Press F1 for Help"
+        self._show_status("Press F1 for Help")
+
+    def _show_status(self, message):
+        self.title(f"Similar Image Viewer: {self._record.path} --- {message}")
+
+    def _on_configure(self, event):
+        "Show the image again once the window stopped changing size"
+        if self._resize_job:
+            self.after_cancel(self._resize_job)
+        self._resize_job = self.after(_RESIZE_DELAY_MS, self._show_image)
+
+    # clicks
+    def _click(self, event):
+        if event.num == 1:
+            self._show_next()
+        else:
+            self._show_previous()
+
+    # keys
+    def _key(self, event):
+        if event.keysym not in self._key_dict:
+            return
+        self._key_dict[event.keysym]()
+
+    def _step(self, step):
+        self._index = (self._index + step) % len(self._records)
+        self._show_image()
+
+    def _show_next(self):
+        self._step(1)
+
+    def _show_previous(self):
+        self._step(-1)
+
+    def _forget_current_record(self):
+        "Stop showing the record whose files are all gone"
+        record = self._records.pop(self._index)
+        self._shown.pop(record.checksum, None)
+        self._ops.pop(record.checksum, None)
+        if not self._records:
+            self.destroy()
+            return
+        self._step(0)
+
+    def _after_files_removed(self, record):
+        if record.paths:
+            self._show_image()
+        else:
+            self._forget_current_record()
+
+    def _delete_file(self):
+        record = self._record
+        if self._ctrl.delete_records([record], owner=self):
+            self._after_files_removed(record)
+
+    def _move_file(self, **kwargs):
+        record = self._record
+        if self._ctrl.move_records([record], **kwargs):
+            self._after_files_removed(record)
+
+    def _toggle_image_op(self, name):
+        ops = self._ops_of(self._record)
+        ops[name] = not ops.get(name, False)
+        self._show_image()
+
+    def _persist_rotation(self):
+        "Save the rotation shown in the viewer into the file without recompressing it"
+        ops = self._ops_of(self._record)
+        rotation = (
+            ops.get("rotate_clockwise", False),
+            ops.get("rotate_counter_clockwise", False),
         )
-
-    def _showNext(self):
-        self._wantedImageOps = copy(self._default_imageops)
-        self._ImgIndex += 1
-        self._ImgIndex = self._ImgIndex % len(self._filenames)
-        # if the filename is none skip to next
-        if self._filenames[self._ImgIndex] is None:
-            self._showNext()
-        self._showImage()
-
-    def _showPrevious(self):
-        self._wantedImageOps = copy(self._default_imageops)
-        self._ImgIndex -= 1
-        self._ImgIndex = self._ImgIndex % len(self._filenames)
-        if self._filenames[self._ImgIndex] is None:
-            self._showPrevious()
-        self._showImage()
-
-    def _deleteFile(self):
-        checksum = self._checksums[self._ImgIndex]
-        fo = [self._Ctrl.FODict[checksum][0]]
-        if not self._Ctrl.deleteFOs(fo, Owner=self):
+        file = self._record.path
+        if rotation not in _JPEGTRAN_ANGLES:
+            self._show_status("No rotation to save")
             return
 
-        # remove the filename
-        self._filenames[self._ImgIndex] = None
-        self._checksums[self._ImgIndex] = None
-        del self._ImgDict[self._ImgIndex]
-        # check if all filenames are None
-        if len(set(self._filenames)) > 1:
-            self._showNext()
-        else:
-            self.destroy()
-
-    def _moveFile(self, **kwargs):
-        checksum = self._checksums[self._ImgIndex]
-        fo = [self._Ctrl.FODict[checksum][0]]
-        if not self._Ctrl.moveFOs(fo, **kwargs):
+        # work on a copy so that a failure cannot corrupt the original
+        file_descriptor, tmp_file = tempfile.mkstemp(suffix=".jpg", dir=os.path.dirname(file))
+        os.close(file_descriptor)
+        try:
+            result = subprocess.run(
+                ["jpegtran", "-rotate", _JPEGTRAN_ANGLES[rotation], "-copy", "all",
+                 "-outfile", tmp_file, file],
+                capture_output=True, timeout=10, check=False
+            )
+            if result.returncode != 0:
+                self._show_status("jpegtran failed (not a JPEG?)")
+                return
+            shutil.copymode(file, tmp_file)
+            os.replace(tmp_file, file)
+        except (OSError, subprocess.TimeoutExpired):
+            self._show_status("Failed to run jpegtran")
             return
+        finally:
+            if os.path.exists(tmp_file):
+                os.unlink(tmp_file)
 
-        # remove the filename
-        self._filenames[self._ImgIndex] = None
-        self._checksums[self._ImgIndex] = None
-        del self._ImgDict[self._ImgIndex]
-        # check if all filenames are None
-        if len(set(self._filenames)) > 1:
-            self._showNext()
-        else:
-            self.destroy()
+        ops["rotate_clockwise"] = False
+        ops["rotate_counter_clockwise"] = False
+        self._shown.pop(self._record.checksum, None)
+        self._show_image()
+        self._show_status("Rotation saved")
 
-    def _toggleImageOp(self, opp, **kwargs):
-        self._wantedImageOps[opp] = "y" if self._wantedImageOps[opp] == "n" else "n"
-        self._showImage()
-
-    def _changeZoom(self, event):
+    def _change_zoom(self, event):
         if (event.delta > 0 or event.num == 4):
-            if self._zoomLevel < len(self._zoomLevelDict):
-                self._zoomLevel += 1
+            if self._zoom_level < len(_ZOOM_FACTORS):
+                self._zoom_level += 1
         elif (event.delta < 0 or event.num == 5):
-            if self._zoomLevel > 0:
-                self._zoomLevel -= 1
-        self._showZoom(event)
+            if self._zoom_level > 0:
+                self._zoom_level -= 1
+        self._show_zoom(event)
 
-    def _showZoom(self, event):
-
+    def _show_zoom(self, event):
         # remove the old zoom
-        if self._zoomImgId:
-            self._canvas.delete(self._zoomImgId)
+        if self._zoom_img_id:
+            self._canvas.delete(self._zoom_img_id)
 
         # if no zoom requested return
-        if not self._zoomLevel:
+        if not self._zoom_level:
             return
 
-        fName, pImage, imgW, imgH, canvasW, canvasH, _ = self._ImgDict[self._ImgIndex]
+        record = self._record
+        shown = self._shown[record.checksum]
+        if self._full_image is None:
+            self._full_image = IO.apply_ops(PP.image_open(record.path), shown.ops)
 
-        if not self._Img:
-            self._Img = PP.imageOpen(fName)
-
-        # size of the shown image in canvas units
-        shownImgW = pImage.width()
-        shownImgH = pImage.height()
-
-        # in normalised units
-        # taking care of possible empty space around the shown image
-        # half above/below or left/right
-        normX = (event.x - (canvasW - shownImgW)/2)/shownImgW
-        normY = (event.y - (canvasH - shownImgH)/2)/shownImgH
-
-        # size of the enlarged area in canvas pixels
-        zoomSize = round(0.5*max(canvasW, canvasH))
-
-        # the corresponding size of the enlarged area in normalised units
-        normSizeX = zoomSize/shownImgW
-        normSizeY = zoomSize/shownImgH
-
-        # calculate the corners of the box we want
-        X0 = imgW*(normX - normSizeX/2 / self._zoomLevelDict[self._zoomLevel])
-        X1 = imgW*(normX + normSizeX/2 / self._zoomLevelDict[self._zoomLevel])
-        Y0 = imgH*(normY - normSizeY/2 / self._zoomLevelDict[self._zoomLevel])
-        Y1 = imgH*(normY + normSizeY/2 / self._zoomLevelDict[self._zoomLevel])
-
+        box, zoom_size = IO.zoom_box(
+            event.x,
+            event.y,
+            (shown.target_width, shown.target_height),
+            (shown.photo.width(), shown.photo.height()),
+            (shown.width, shown.height),
+            _ZOOM_FACTORS[self._zoom_level],
+        )
         # take ROI of the original image and scale it
-        self._zoomImg = PP.TkPhotoImage(
-            PP.imageResize(self._Img.crop((X0, Y0, X1, Y1)), zoomSize, zoomSize)
-            )
-        self._zoomImgId = self._canvas.create_image(
+        self._zoom_img = PP.tk_photo_image(
+            PP.image_resize(self._full_image.crop(box), zoom_size, zoom_size)
+        )
+        self._zoom_img_id = self._canvas.create_image(
             event.x,
             event.y,
             anchor="center",
-            image=self._zoomImg
+            image=self._zoom_img
         )
 
-    def _showHelp(self):
-        msg = """
+    def _show_help(self):
+        save_rotation_help = (
+            "S: save the rotation losslessly via jpegtran (JPEG only)\n"
+            if _HAS_JPEGTRAN else ""
+        )
+        msg = f"""
 SiMilar ImaGe viewer:
 
 This windows show the selected images to be able to compare them.
@@ -309,16 +322,15 @@ f: flip the image horizontally
 c: toggle automatically adjusting the contrast
 e: toggle equalizing the image
 g: toggle converting the image to grayscale
-l: toggle rotating the image to the left (anti-clockwise)
 r: toggle rotating the image to the right (clockwise)
+l: toggle rotating the image to the left (anti-clockwise)
 b: toggle brightening the image by 20%
-m: move the file to the folder set in the main window
+{save_rotation_help}m: move the file to the folder set in the main window
 <n>: move the file to the folder #n move panel of the main window
 q, Escape: quit the viewer
 """
         tkmessagebox.showinfo("Information", msg, parent=self)
 
-    def _exitViewer(self):
-        self._Ctrl.Cfg.set("viewergeometry", self.geometry())
-        del self._ImgDict
+    def _exit_viewer(self):
+        self._ctrl.cfg.set("viewergeometry", self.geometry())
         self.destroy()

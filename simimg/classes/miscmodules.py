@@ -11,45 +11,45 @@ import simimg.classes.customscales as CS
 class ThumbOptions(ttk.Frame):
     " A frame that holds some options for the thumbnail panels"
 
-    def __init__(self, parent, Controller=None):
+    def __init__(self, parent, controller=None):
         super().__init__(parent)
         self.config(borderwidth=1, relief="raised")
 
         # keep a handle of the controller object
-        self._Ctrl = Controller
+        self._ctrl = controller
 
         label = ttk.Label(self, text="Output channel")
         label.pack(fill="x")
         self.channeltoshow = "Default"
-        self._Combo = ttk.Combobox(
+        self._combo = ttk.Combobox(
             self,
             values=["Default", "Hue", "Saturation", "Value"],
             width=15,
         )
-        self._Combo.set(self.channeltoshow)
-        self._Combo.config(state="normal")
-        self._Combo.bind("<<ComboboxSelected>>", self._comboChanged)
-        self._Combo.pack()
+        self._combo.set(self.channeltoshow)
+        self._combo.config(state="normal")
+        self._combo.bind("<<ComboboxSelected>>", self._combo_changed)
+        self._combo.pack()
 
         self.showfilename = tk.BooleanVar()
-        self.showfilename.set(self._Ctrl.Cfg.get("filenameonthumbnail"))
+        self.showfilename.set(self._ctrl.cfg.get("filenameonthumbnail"))
         sfn = ttk.Checkbutton(
             self,
             text="Filenames",
             variable=self.showfilename,
-            command=self._showOptionChanged
+            command=self._show_option_changed
         )
         sfn.pack(fill="x")
         msg = """Show the filename on each thumbnail."""
         TT.Tooltip(sfn, text=msg)
 
         self.showbuttons = tk.BooleanVar()
-        self.showbuttons.set(self._Ctrl.Cfg.get("showbuttons"))
+        self.showbuttons.set(self._ctrl.cfg.get("showbuttons"))
         shb = ttk.Checkbutton(
             self,
             text="Show buttons",
             variable=self.showbuttons,
-            command=self._showOptionChanged
+            command=self._show_option_changed
         )
         shb.pack(fill="x")
         msg = "Show the individual Hide/Move/Delete buttons with each thumbnail"
@@ -58,99 +58,132 @@ class ThumbOptions(ttk.Frame):
         label = ttk.Label(self, text="Thumbnail size")
         label.pack(fill="x")
 
-        sizeVar = tk.IntVar()
-        sizeVar.set(self._Ctrl.Cfg.get("thumbnailsize"))
-        self._Scale = CS.LabelScale(
+        size_var = tk.IntVar()
+        size_var.set(self._ctrl.cfg.get("thumbnailsize"))
+        self._scale = CS.LabelScale(
             self,
             from_=50,
             to=250,
             resolution=10,
             takefocus=1,
-            command=self._scaleChanged,
-            variable=sizeVar,
+            command=self._scale_changed,
+            variable=size_var,
             orient="horizontal",
         )
-        self._Scale.bind("<Control-a>", self._doSelectAll)
-        self._Scale.pack()
+        self._scale.bind("<Control-a>", self._do_select_all)
+        self._scale.pack()
 
-    def _comboChanged(self, *args):
-        self._Combo.focus_set()
-        if self.channeltoshow != self._Combo.get():
-            self.channeltoshow = self._Combo.get()
-            self._Ctrl.Cfg.set("channeltoshow", self.channeltoshow)
-            self._Ctrl.onThumbParamsChanged()
+    def _combo_changed(self, *args):
+        self._combo.focus_set()
+        if self.channeltoshow != self._combo.get():
+            self.channeltoshow = self._combo.get()
+            self._ctrl.cfg.set("channeltoshow", self.channeltoshow)
+            self._ctrl.on_thumb_params_changed()
 
-    def _showOptionChanged(self, *args):
-        self._Ctrl.Cfg.set("showbuttons", self.showbuttons.get())
-        self._Ctrl.Cfg.set("filenameonthumbnail", self.showfilename.get())
-        self._Ctrl.onThumbElementsChanged()
+    def _show_option_changed(self, *args):
+        self._ctrl.cfg.set("showbuttons", self.showbuttons.get())
+        self._ctrl.cfg.set("filenameonthumbnail", self.showfilename.get())
+        self._ctrl.on_thumb_elements_changed()
 
-    def _scaleChanged(self, *args):
-        self._Ctrl.Cfg.set("thumbnailsize", self._Scale.get())
-        self._Scale.focus_set()
-        self._Ctrl.onThumbParamsChanged()
+    def _scale_changed(self, *args):
+        self._ctrl.cfg.set("thumbnailsize", self._scale.get())
+        self._scale.focus_set()
+        self._ctrl.on_thumb_params_changed()
 
-    def _doSelectAll(self, *args):
-        self._Ctrl.toggleSelectAllThumbnails()
+    def _do_select_all(self, *args):
+        self._ctrl.toggle_select_all_thumbnails()
         return "break"
+
+class BatchPanel(ttk.Frame):
+    " A frame to step through the batches of files that are loaded one at a time"
+
+    def __init__(self, parent, controller=None):
+        super().__init__(parent)
+        self.config(borderwidth=1, relief="raised")
+
+        self._label = ttk.Label(self, text="no files", anchor="center")
+        self._label.pack(fill="x")
+        self._label_tip = TT.Tooltip(self._label, text="")
+        self._previous_button = ttk.Button(
+            self, text="<", width=3, command=controller.previous_batch
+        )
+        self._previous_button.pack(side="left", expand=True)
+        self._next_button = ttk.Button(
+            self, text=">", width=3, command=controller.next_batch
+        )
+        self._next_button.pack(side="right", expand=True)
+        TT.Tooltip(self._previous_button, text="Load the previous batch of files (Ctrl-p)")
+        TT.Tooltip(self._next_button, text="Load the next batch of files (Ctrl-n)")
+
+    def show(self, index, count, first_file, last_file, total_files):
+        "Update the label and enable the buttons that have a batch to go to"
+        if count:
+            self._label.config(text=f"Batch {index + 1}/{count}")
+            self._label_tip.text = f"Files {first_file}-{last_file} of {total_files}"
+        else:
+            self._label.config(text="no files")
+            self._label_tip.text = ""
+        self._previous_button.config(state="normal" if index > 0 else "disabled")
+        self._next_button.config(state="normal" if index < count - 1 else "disabled")
+
 
 class MovePanel(ttk.Frame):
     " A frame that holds a list of target folders for moving files"
 
-    def __init__(self, parent, Controller=None):
+    def __init__(self, parent, controller=None):
         super().__init__(parent)
         self.config(borderwidth=1, relief="raised")
 
         # keep a handle of the controller object
-        self._Ctrl = Controller
+        self._ctrl = controller
 
-        self._activeFolder = ""
-        self._folderDict = {}
-        self._activeFolderIdx = tk.IntVar()
+        self._active_folder = ""
+        self._folder_dict = {}
+        self._active_folder_idx = tk.IntVar()
 
-        for i in range(1, self._Ctrl.Cfg.get("numfolders")+1):
+        for i in range(1, self._ctrl.cfg.get("numfolders")+1):
             txt = "right-click to set"
-            if self._Ctrl.Cfg.get("restoremovefolders"):
-                fld = self._Ctrl.Cfg.get("folder"+str(i))
+            if self._ctrl.cfg.get("restoremovefolders"):
+                fld = self._ctrl.cfg.get("folder"+str(i))
                 if fld:
-                    self._folderDict[i] = fld
+                    self._folder_dict[i] = fld
                     txt = os.path.basename(fld)
-            RB = ttk.Radiobutton(
+            radio_button = ttk.Radiobutton(
                 self,
-                variable=self._activeFolderIdx,
+                variable=self._active_folder_idx,
                 text=txt,
-                command=self._setActiveFolder,
+                command=self._set_active_folder,
                 value=i
             )
-            RB.pack(anchor="w")
-            RB.bind("<Button-3>", self._changeFolder)
+            radio_button.pack(anchor="w")
+            radio_button.bind("<Button-3>", self._change_folder)
 
-    def _setActiveFolder(self):
-        if self._activeFolderIdx.get() in self._folderDict:
-            self._activeFolder = self._folderDict[self._activeFolderIdx.get()]
+    def _set_active_folder(self):
+        if self._active_folder_idx.get() in self._folder_dict:
+            self._active_folder = self._folder_dict[self._active_folder_idx.get()]
 
-    def _changeFolder(self, event):
-        thisWidgetId = event.widget.cget("value")
-        selectedFolder = tkfiledialog.askdirectory(mustexist=False)
-        if not selectedFolder:
+    def _change_folder(self, event):
+        this_widget_id = event.widget.cget("value")
+        selected_folder = tkfiledialog.askdirectory(mustexist=False)
+        if not selected_folder:
             return
         # try to create the directory
-        if not os.path.isdir(selectedFolder):
-            os.mkdir(selectedFolder)
-        if not os.path.isdir(selectedFolder):
+        if not os.path.isdir(selected_folder):
+            os.mkdir(selected_folder)
+        if not os.path.isdir(selected_folder):
             return
-        self._folderDict[thisWidgetId] = selectedFolder
-        event.widget.config(text=os.path.basename(selectedFolder))
+        self._folder_dict[this_widget_id] = selected_folder
+        event.widget.config(text=os.path.basename(selected_folder))
         # set this button active if none are active
-        if self._activeFolderIdx.get() == 0:
-            self._activeFolderIdx.set(thisWidgetId)
+        if self._active_folder_idx.get() == 0:
+            self._active_folder_idx.set(this_widget_id)
         # make sure the folder string is updated
-        self._setActiveFolder()
-        self._Ctrl.Cfg.set("folder"+str(thisWidgetId), self._activeFolder)
+        self._set_active_folder()
+        self._ctrl.cfg.set("folder"+str(this_widget_id), self._active_folder)
 
     def get(self, index=None):
         if not index:
-            return self._activeFolder
-        if index not in self._folderDict:
+            return self._active_folder
+        if index not in self._folder_dict:
             return None
-        return self._folderDict[index]
+        return self._folder_dict[index]

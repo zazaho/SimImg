@@ -3,7 +3,7 @@ from tkinter import ttk
 
 
 class CDDialog(tk.Toplevel):
-    def __init__(self, parent, Filename="", simple=False):
+    def __init__(self, parent, filename="", simple=False):
         super().__init__()
 
         self.title("Delete File?")
@@ -14,7 +14,7 @@ class CDDialog(tk.Toplevel):
         self.result = None
         ttk.Label(
             self,
-            text=Filename,
+            text=filename,
             style="BoldText.TLabel",
         ).grid(column=0, row=0, columnspan=4, padx=10, pady=10)
         ttk.Button(

@@ -36,16 +36,16 @@ class Tooltip:
         self.wraplength = wraplength  # in pixels, originally 180
         self.widget = widget
         self.text = text
-        self.widget.bind("<Enter>", self.onEnter)
-        self.widget.bind("<Leave>", self.onLeave)
-        self.widget.bind("<ButtonPress>", self.onLeave)
+        self.widget.bind("<Enter>", self.on_enter)
+        self.widget.bind("<Leave>", self.on_leave)
+        self.widget.bind("<ButtonPress>", self.on_leave)
         self.id = None
         self.tw = None
 
-    def onEnter(self, _):
+    def on_enter(self, _):
         self.schedule()
 
-    def onLeave(self, _):
+    def on_leave(self, _):
         self.unschedule()
         self.hide()
 

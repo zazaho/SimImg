@@ -9,7 +9,7 @@ import simimg.utils.pillowplus as PP
 
 
 class CfgWindow(tk.Toplevel):
-    def __init__(self, parent, Controller=None):
+    def __init__(self, parent, controller=None):
         super().__init__()
 
         self.title("Settings")
@@ -17,44 +17,44 @@ class CfgWindow(tk.Toplevel):
         self.parent = parent
         self.transient(self.parent)
 
-        self.Ctrl = Controller
-        iconpath = self.Ctrl.Cfg.get("iconpath")
+        self.ctrl = controller
+        iconpath = self.ctrl.cfg.get("iconpath")
 
         self.recurse = tk.BooleanVar()
-        self.recurse.set(self.Ctrl.Cfg.get("searchinsubfolders"))
+        self.recurse.set(self.ctrl.cfg.get("searchinsubfolders"))
         self.upscale = tk.BooleanVar()
-        self.upscale.set(self.Ctrl.Cfg.get("upscalethumbnails"))
-        self.confirmDel = tk.BooleanVar()
-        self.confirmDel.set(self.Ctrl.Cfg.get("confirmdelete"))
-        self.doGzip = tk.BooleanVar()
-        self.doGzip.set(self.Ctrl.Cfg.get("gzipinsteadofdelete"))
-        self.saveSettings = tk.BooleanVar()
-        self.saveSettings.set(self.Ctrl.Cfg.get("savesettings"))
-        self.startupDir = tk.StringVar()
-        self.startupDir.set(self.Ctrl.Cfg.get("startupfolder"))
-        self.restoreFolders = tk.BooleanVar()
-        self.restoreFolders.set(self.Ctrl.Cfg.get("restoremovefolders"))
+        self.upscale.set(self.ctrl.cfg.get("upscalethumbnails"))
+        self.confirm_del = tk.BooleanVar()
+        self.confirm_del.set(self.ctrl.cfg.get("confirmdelete"))
+        self.do_gzip = tk.BooleanVar()
+        self.do_gzip.set(self.ctrl.cfg.get("gzipinsteadofdelete"))
+        self.save_settings = tk.BooleanVar()
+        self.save_settings.set(self.ctrl.cfg.get("savesettings"))
+        self.startup_dir = tk.StringVar()
+        self.startup_dir.set(self.ctrl.cfg.get("startupfolder"))
+        self.restore_folders = tk.BooleanVar()
+        self.restore_folders.set(self.ctrl.cfg.get("restoremovefolders"))
         self.smartzoomtofit = tk.BooleanVar()
-        self.smartzoomtofit.set(self.Ctrl.Cfg.get("smartzoomtofit"))
+        self.smartzoomtofit.set(self.ctrl.cfg.get("smartzoomtofit"))
 
-        startupFrame = ttk.Frame(self)
-        startupFrame.pack(fill="x", padx=5)
+        startup_frame = ttk.Frame(self)
+        startup_frame.pack(fill="x", padx=5)
         startlabel = ttk.Label(
-            startupFrame,
+            startup_frame,
             style="LargeText.TLabel",
             text="Startup Folder"
         )
         startentry = ttk.Entry(
-            startupFrame,
+            startup_frame,
             font=("", 11),
-            textvariable=self.startupDir
+            textvariable=self.startup_dir
         )
-        self.openImg = PP.photoImageOpenAndResizeToFit(os.path.join(iconpath, "open.png"), 16 , 16)
+        self.open_img = PP.photo_image_open_and_resize_to_fit(os.path.join(iconpath, "open.png"), 16 , 16)
         openbutton = ttk.Button(
-            startupFrame,
-            image=self.openImg,
+            startup_frame,
+            image=self.open_img,
             style="Picture.TButton",
-            command=self._openFolder
+            command=self._open_folder
         )
         startlabel.pack(pady=5, side="left")
         startentry.pack(pady=5, side="left")
@@ -68,25 +68,25 @@ Leave empty to start without reading files"""
         TT.Tooltip(startentry, text=msg)
         TT.Tooltip(openbutton, text="Select Startup Folder")
 
-        clearDBFrame = ttk.Frame(self)
-        clearDBFrame.pack(fill="x", padx=5)
-        self.clearDBImg = PP.photoImageOpen(os.path.join(iconpath, "refresh.png"))
-        clearDBbutton = ttk.Button(
-            clearDBFrame,
-            image=self.clearDBImg,
+        clear_db_frame = ttk.Frame(self)
+        clear_db_frame.pack(fill="x", padx=5)
+        self.clear_db_img = PP.photo_image_open(os.path.join(iconpath, "refresh.png"))
+        clear_db_button = ttk.Button(
+            clear_db_frame,
+            image=self.clear_db_img,
             text="Clear Database",
             style="LargeText.TButton",
             compound="left",
-            command=self._clearDB
+            command=self._clear_db
         )
-        clearDBbutton.pack(side="left")
+        clear_db_button.pack(side="left")
         msg = "Empty the database that holds the calculated image properties"
-        TT.Tooltip(clearDBbutton, text=msg)
+        TT.Tooltip(clear_db_button, text=msg)
 
-        toggleFrame = ttk.Frame(self)
-        toggleFrame.pack(fill="x", padx=5)
+        toggle_frame = ttk.Frame(self)
+        toggle_frame.pack(fill="x", padx=5)
         subdir = ttk.Checkbutton(
-            toggleFrame,
+            toggle_frame,
             text="Search in Subfolders",
             style="LargeText.TCheckbutton",
             variable=self.recurse
@@ -95,7 +95,7 @@ Leave empty to start without reading files"""
         TT.Tooltip(subdir, text=msg)
 
         upscale = ttk.Checkbutton(
-            toggleFrame,
+            toggle_frame,
             text="Zoom small images as thumbnails",
             style="LargeText.TCheckbutton",
             variable=self.upscale
@@ -104,40 +104,40 @@ Leave empty to start without reading files"""
         TT.Tooltip(upscale, text=msg)
 
         cnfrm = ttk.Checkbutton(
-            toggleFrame,
+            toggle_frame,
             text="Confirm File Delete",
             style="LargeText.TCheckbutton",
-            variable=self.confirmDel
+            variable=self.confirm_del
         )
         msg = "Ask before deleting files"
         TT.Tooltip(cnfrm, text=msg)
 
         gzp = ttk.Checkbutton(
-            toggleFrame,
+            toggle_frame,
             text="Gzip File Instead of Delete",
             style="LargeText.TCheckbutton",
-            variable=self.doGzip
+            variable=self.do_gzip
         )
         msg = "Instead of deleting the file gzip it (adds .gz to the filename)"
         TT.Tooltip(gzp, text=msg)
 
         svs = ttk.Checkbutton(
-            toggleFrame,
+            toggle_frame,
             text="Save Settings on Exit",
             style="LargeText.TCheckbutton",
-            variable=self.saveSettings
+            variable=self.save_settings
         )
 
         rfl = ttk.Checkbutton(
-            toggleFrame,
+            toggle_frame,
             text="Remember Move Folders",
             style="LargeText.TCheckbutton",
-            variable=self.restoreFolders
+            variable=self.restore_folders
         )
 
         ztf = ttk.Checkbutton(
-            toggleFrame,
-            text="Smart Zoom to Fit Folders",
+            toggle_frame,
+            text="Smart Zoom in Viewer",
             style="LargeText.TCheckbutton",
             variable=self.smartzoomtofit
         )
@@ -150,17 +150,17 @@ Leave empty to start without reading files"""
         rfl.pack(pady=5, anchor="w")
         ztf.pack(pady=5, anchor="w")
 
-        btnFrame = ttk.Frame(self)
-        btnFrame.pack(fill="x")
+        btn_frame = ttk.Frame(self)
+        btn_frame.pack(fill="x")
         ttk.Button(
-            btnFrame,
+            btn_frame,
             text="Ok",
             width=15,
             style="LargeText.TButton",
             command=self._ok
         ).pack(padx=10, side="left")
         ttk.Button(
-            btnFrame,
+            btn_frame,
             text="Cancel",
             width=15,
             style="LargeText.TButton",
@@ -173,27 +173,27 @@ Leave empty to start without reading files"""
         self.grab_set()
         self.wait_window(self)
 
-    def _openFolder(self):
-        selectedFolder = tkfiledialog.askdirectory()
-        if not selectedFolder:
+    def _open_folder(self):
+        selected_folder = tkfiledialog.askdirectory()
+        if not selected_folder:
             return
-        if not os.path.isdir(selectedFolder):
+        if not os.path.isdir(selected_folder):
             return
-        self.startupDir.set(selectedFolder)
+        self.startup_dir.set(selected_folder)
 
-    def _clearDB(self):
-        self.Ctrl.stopDatabase()
-        self.Ctrl.startDatabase(clear=True)
+    def _clear_db(self):
+        self.ctrl.stop_database()
+        self.ctrl.start_database(clear=True)
 
     def _ok(self, *args):
-        self.Ctrl.Cfg.set("searchinsubfolders", self.recurse.get())
-        self.Ctrl.Cfg.set("upscalethumbnails", self.upscale.get())
-        self.Ctrl.Cfg.set("confirmdelete", self.confirmDel.get())
-        self.Ctrl.Cfg.set("gzipinsteadofdelete", self.doGzip.get())
-        self.Ctrl.Cfg.set("savesettings", self.saveSettings.get())
-        self.Ctrl.Cfg.set("restoremovefolders", self.restoreFolders.get())
-        self.Ctrl.Cfg.set("smartzoomtofit", self.smartzoomtofit.get())
-        self.Ctrl.Cfg.set("startupfolder", self.startupDir.get())
+        self.ctrl.cfg.set("searchinsubfolders", self.recurse.get())
+        self.ctrl.cfg.set("upscalethumbnails", self.upscale.get())
+        self.ctrl.cfg.set("confirmdelete", self.confirm_del.get())
+        self.ctrl.cfg.set("gzipinsteadofdelete", self.do_gzip.get())
+        self.ctrl.cfg.set("savesettings", self.save_settings.get())
+        self.ctrl.cfg.set("restoremovefolders", self.restore_folders.get())
+        self.ctrl.cfg.set("smartzoomtofit", self.smartzoomtofit.get())
+        self.ctrl.cfg.set("startupfolder", self.startup_dir.get())
         self._returntoparent()
 
     def _cancel(self, *args):

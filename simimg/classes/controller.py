@@ -1,19 +1,21 @@
 """ Controller module:
-The main gateway between the information contained in the database,
-the fileinfo objects and the display of the thumbnails.
+Reacts to the events of the user interface and connects the parts of the program:
+the catalog of images, the grid of thumbnails, the matching of similar images
+and the operations on files.
  """
-import glob
+import contextlib
 import os
 import sys
 from tkinter import ttk
 from tkinter import filedialog as tkfiledialog
 
-from PIL import ImageTk
-
+import simimg.classes.catalog as CAT
 import simimg.classes.conditionmodules as CM
-import simimg.classes.fileobject as FO
-import simimg.classes.imageframe as IF
+import simimg.classes.fileops as FOPS
+import simimg.classes.matcher as MATCH
 import simimg.classes.miscmodules as MM
+import simimg.classes.thumbgrid as TG
+import simimg.classes.thumbnails as TN
 import simimg.classes.toolbar as TB
 import simimg.classes.tooltip as TT
 import simimg.dialogs.configurationwindow as CW
@@ -21,35 +23,10 @@ import simimg.dialogs.confirmdeletedialog as CDD
 import simimg.dialogs.infowindow as IW
 import simimg.dialogs.viewer as VI
 import simimg.utils.database as DB
-import simimg.utils.handyfunctions as HF
 import simimg.utils.pooling as POOL
 
-# decorator to change cursor when calling a method that might take time
-def longrunning(f):
-    """ Show with the cursor that the program is doing a (long) calculation"""
-
-    def wrapper(self, *args, **kwargs):
-        self.busyCursorCount += 1
-        self.TopWindow.config(cursor="watch")
-        f(self, *args, **kwargs)
-        self.busyCursorCount -= 1
-        # make sure not to go below 0
-        self.busyCursorCount = max(0, self.busyCursorCount)
-        if not self.busyCursorCount:
-            self.TopWindow.config(cursor="")
-    return wrapper
-
-
-# decorator to show message in status bar for the duration of a function call
-def tellstatus(msg):
-    def decorator_tellstatus(f):
-        def wrapper_tellstatus(self, *args, **kwargs):
-            if msg:
-                self.showInStatusbar(msg)
-            f(self, *args, **kwargs)
-            self.showInStatusbar("...")
-        return wrapper_tellstatus
-    return decorator_tellstatus
+# a group of similar images is shown truncated to this many
+_MAX_GROUP_SIZE = 25
 
 
 class Controller():
@@ -57,608 +34,422 @@ class Controller():
 
     def __init__(self, parent):
 
-        self.TopWindow = parent
-        self.Cfg = parent.Cfg
-        self.lastSelectedXY = None
+        self.top_window = parent
+        self.cfg = parent.cfg
 
-        self._maxThumbnails = self.Cfg.get("maxthumbnails")
+        self.catalog = CAT.Catalog(self.cfg.get("maxthumbnails"))
+        self._pool = POOL.WorkerPool()
+        self._thumbnails = TN.ThumbnailCache()
+        self._file_ops = FOPS.FileOps(self.cfg)
+        self._grid = TG.ThumbGrid(parent.thumb_pane, self)
+        self._db_connection = None
+        self._busy_count = 0
+        # the number of columns of thumbnails that was last used
+        self._columns = 0
 
-        # empty starting values
-        self.FODict = {}
-        self._DBConnection = None
-        self._fileList = []
-        self._filenameCommon = ""
-        self._filenameUniqueDict = {}
-        self._TPPositionDict = {}
-        self._matchingGroups = {}
-        self._checksumFilenameDict = {}
-        self._filenameChecksumDict = {}
-        self.busyCursorCount = 0
-        self._someConditionActive = False
+        # call the exit_program function when the user clicks the X
+        self.top_window.protocol("WM_DELETE_WINDOW", self.exit_program)
+        self.top_window.bind("<Key>", self._on_key_press)
+        # bind clicking in an empty area of the thumb_pane to unselect_thumbnails
+        self.top_window.thumb_pane.view_port.bind("<Button-1>", self.unselect_thumbnails)
+        self.top_window.thumb_pane.canvas.bind("<Button-1>", self.unselect_thumbnails)
+        self.top_window.thumb_pane.bind("<Configure>", self._on_configure)
 
-        # call the exitProgram function when the user clicks the X
-        self.TopWindow.protocol("WM_DELETE_WINDOW", self.exitProgram)
-        # allow some key actions (Ctrl-A, Ctl-D, Ctrl-H, Ctrl-V and F1)
-        self.TopWindow.bind("<Key>", self._onKeyPress)
-        # bind clicking in an empty area of the thumbPane to unselectThumbnails
-        self.TopWindow.ThumbPane.viewPort.bind("<Button-1>", self.unselectThumbnails)
-        self.TopWindow.ThumbPane.canvas.bind("<Button-1>", self.unselectThumbnails)
+        self._build_side_panel()
+        self._matcher = MATCH.Matcher(self._cm_list, self._ensure_hashes)
 
-        # allow some key actions (Ctrl-A, Ctl-D, Ctrl-H, Ctrl-V and F1)
-        self.TopWindow.ThumbPane.bind("<Configure>", self._onConfigure)
-        self._TPWidth = 0
+        self.start_database()
+        self._reload_files()
 
-        # put the toolbar in the self.TopWindow.ModulePane
-        Toolbar = TB.Toolbar(self.TopWindow.ModulePane, Controller=self)
-        Toolbar.pack(side="top", fill="x")
+    def _build_side_panel(self):
+        "Put the toolbar, the options, the filters and the folders in the module pane"
+        module_pane = self.top_window.module_pane
 
-        ttk.Label(
-            self.TopWindow.ModulePane,
-            text="Display",
-            style="HeaderText.TLabel"
-        ).pack(fill="x")
+        def header(text):
+            label = ttk.Label(module_pane, text=text, style="HeaderText.TLabel")
+            label.pack(fill="x")
+            return label
 
-        ThumbOpt = MM.ThumbOptions(self.TopWindow.ModulePane, Controller=self)
-        ThumbOpt.pack(side="top", fill="x")
+        TB.Toolbar(module_pane, controller=self).pack(side="top", fill="x")
 
-        ttk.Label(
-            self.TopWindow.ModulePane,
-            text="Filters",
-            style="HeaderText.TLabel"
-        ).pack(fill="x")
+        header("Batch")
+        self._batch_panel = MM.BatchPanel(module_pane, controller=self)
+        self._batch_panel.pack(side="top", fill="x")
 
-        # create the condition modules in the self.TopWindow.ModulePane
-        # put them in a list so that we can easily iterate over them
-        self._CMList = []
-        self._CMList.extend([
-            CM.ColorCondition(self.TopWindow.ModulePane, Controller=self),
-            CM.GradientCondition(self.TopWindow.ModulePane, Controller=self),
-            CM.DateCondition(self.TopWindow.ModulePane, Controller=self),
-            CM.CameraCondition(self.TopWindow.ModulePane, Controller=self),
-            CM.ShapeCondition(self.TopWindow.ModulePane, Controller=self),
-        ])
-        for cm in self._CMList:
+        header("Display")
+        MM.ThumbOptions(module_pane, controller=self).pack(side="top", fill="x")
+
+        header("Filters")
+        # put the condition modules in a list so that we can easily iterate over them
+        self._cm_list = [
+            CM.ColorCondition(module_pane, controller=self),
+            CM.GradientCondition(module_pane, controller=self),
+            CM.DateCondition(module_pane, controller=self),
+            CM.CameraCondition(module_pane, controller=self),
+            CM.ShapeCondition(module_pane, controller=self),
+        ]
+        for cm in self._cm_list:
             cm.pack(side="top", fill="x")
             # restore the saved folded/unfolded state
-            if self.Cfg.get(f"{cm.name}_folded"):
-                cm.toggleFolding()
+            if self.cfg.get(f"{cm.name}_folded"):
+                cm.toggle_folding()
 
-        moveheader = ttk.Label(
-            self.TopWindow.ModulePane,
-            text="Move",
-            style="HeaderText.TLabel"
-        )
-        moveheader.pack(fill="x")
-        msg = """Move file(s) to the folder selected below.
+        move_header = header("Move / Copy")
+        msg = """Move or copy file(s) to the folder selected below.
 
 1) Click on the move button below each thumbnail
 
-2) For selected pictures by clicking on the move icon in the toolbar or pressing Ctrl-m
+2) For selected pictures by clicking on the move or copy icon in the toolbar
+   or pressing Ctrl-m or Ctrl-c
 
 3) Press m in the viewer window
 
 Right click on the folders below to set or change its path"""
-        TT.Tooltip(moveheader, text=msg)
+        TT.Tooltip(move_header, text=msg)
 
-        self._MovePanel = MM.MovePanel(self.TopWindow.ModulePane, Controller=self)
-        self._MovePanel.pack(side="top", fill="x")
+        self._move_panel = MM.MovePanel(module_pane, controller=self)
+        self._move_panel.pack(side="top", fill="x")
 
-        self.startDatabase()
-        self._getFileList()
-        self._processFilelist()
-        self.onChange()
+    # -- events
+    def _on_configure(self, event):
+        "The thumbnail pane changed size: fewer or more columns need a new layout"
+        columns = max(1, event.width // (self.cfg.get("thumbnailsize") + 2))
+        if columns != self._columns and not self._matcher.any_active():
+            self.on_change()
 
-    def _onConfigure(self, event):
-        thumbW = self.Cfg.get("thumbnailsize") + 2
-        oldTPWidth = self._TPWidth
-        self._TPWidth = event.width
-        # check of the number of thumb columns will change
-        if oldTPWidth // thumbW == self._TPWidth // thumbW:
-            return
-        if not self._someConditionActive:
-            self._createViewWithoutConditions()
-
-    def _onKeyPress(self, event):
+    def _on_key_press(self, event):
         if event.keysym == "F1":
-            IW.showInfoDialog()
+            IW.show_info_dialog()
             return
         if (event.state & 0x4) != 0:
-            keyDict = {
-                "a": self.toggleSelectAllThumbnails,
-                "d": self.deleteSelected,
-                "h": self.hideSelected,
-                "m": self.moveSelected,
-                "v": self.viewSelected,
-                "q": self.exitProgram
+            key_dict = {
+                "a": self.toggle_select_all_thumbnails,
+                "c": self.copy_selected,
+                "d": self.delete_selected,
+                "h": self.hide_selected,
+                "m": self.move_selected,
+                "n": self.next_batch,
+                "p": self.previous_batch,
+                "v": self.view_selected,
+                "q": self.exit_program
             }
-            if event.keysym in keyDict:
-                keyDict[event.keysym]()
-                return
+            if event.keysym in key_dict:
+                key_dict[event.keysym]()
 
-    def showInStatusbar(self, txt):
-        self.TopWindow.Statusbar.config(text=txt)
-        self.TopWindow.Statusbar.update_idletasks()
+    # -- feedback
+    def show_in_statusbar(self, txt):
+        self.top_window.statusbar.config(text=txt)
+        self.top_window.statusbar.update_idletasks()
 
-    def _showThumbXY(self, checksum, X, Y):
-        # make sure that if a thumb is currently shown it is removed
-        # and deleted
-        self._removeThumbXY(X, Y)
-        # create a new thumbnail
-        ThisThumb = IF.ImageFrame(
-            self.TopWindow.ThumbPane.viewPort,
-            Ctrl=self,
-            checksum=checksum,
-            X=X,
-            Y=Y
+    @contextlib.contextmanager
+    def _busy(self):
+        "Show with the cursor that the program is doing a (long) calculation"
+        self._busy_count += 1
+        self.top_window.config(cursor="watch")
+        try:
+            yield
+        finally:
+            self._busy_count -= 1
+            if not self._busy_count:
+                self.top_window.config(cursor="")
+
+    @contextlib.contextmanager
+    def _status(self, message):
+        "Show a message in the status bar for the duration of the block"
+        self.show_in_statusbar(message)
+        try:
+            yield
+        finally:
+            self.show_in_statusbar("...")
+
+    def _progress(self, message):
+        "A function that shows the progress of a calculation in the status bar"
+        def report(done, total):
+            if done == total or done % max(1, total // 50) == 0:
+                self.show_in_statusbar(f"{message} ({done}/{total})")
+        return report
+
+    # -- database and program
+    def start_database(self, clear=None):
+        self._db_connection = DB.create_connection(
+            self.cfg.get("databasename")
         )
-        # show the new one
-        ThisThumb.grid(column=X, row=Y)
-        # add thisthumb to the _TPPositionDict
-        self._TPPositionDict[(X, Y)] = ThisThumb
-
-    def _removeThumbXY(self, X, Y):
-        if (X, Y) in self._TPPositionDict:
-            self._TPPositionDict[(X, Y)].destroy()
-            del self._TPPositionDict[(X, Y)]
-
-    def _removeAllThumbs(self):
-        for ThisThumb in self._TPPositionDict.values():
-            ThisThumb.destroy()
-        self._TPPositionDict = {}
-
-    def startDatabase(self, clear=None):
-        self._DBConnection = DB.createConnection(
-            self.Cfg.get("databasename")
-        )
-        if not self._DBConnection:
+        if not self._db_connection:
             sys.exit(1)
 
-        if not DB.createTables(self._DBConnection, clear=clear):
+        if not DB.create_tables(self._db_connection, clear=clear):
             sys.exit(1)
 
-    def stopDatabase(self):
-        DB.closeConnection(self._DBConnection)
+    def stop_database(self):
+        DB.close_connection(self._db_connection)
 
-    def exitProgram(self):
-        self.stopDatabase()
-        self.Cfg.set("findergeometry", self.TopWindow.geometry())
+    def exit_program(self):
+        self.stop_database()
+        self._pool.close()
+        self.cfg.set("findergeometry", self.top_window.geometry())
         # make a dictionary of cm.name: is_folded
-        folding_dict = {cm.name: cm.is_folded for cm in self._CMList}
-        self.Cfg.set("folding_dict", folding_dict)
-        self.Cfg.writeConfiguration()
-        self.TopWindow.quit()
+        folding_dict = {cm.name: cm.is_folded for cm in self._cm_list}
+        self.cfg.set("folding_dict", folding_dict)
+        self.cfg.write_configuration()
+        self.top_window.quit()
 
-    def configureProgram(self):
-        oldThumbsize = self.Cfg.get("thumbnailsize")
-        oldUpscale = self.Cfg.get("upscalethumbnails")
-        CW.CfgWindow(self.TopWindow, Controller=self)
+    def configure_program(self):
+        old_thumbsize = self.cfg.get("thumbnailsize")
+        old_upscale = self.cfg.get("upscalethumbnails")
+        CW.CfgWindow(self.top_window, controller=self)
         if (
-                self.Cfg.get("thumbnailsize") != oldThumbsize or
-                self.Cfg.get("upscalethumbnails") != oldUpscale
+                self.cfg.get("thumbnailsize") != old_thumbsize or
+                self.cfg.get("upscalethumbnails") != old_upscale
         ):
-            self.onThumbParamsChanged()
+            self.on_thumb_params_changed()
 
-    def addOrOpenFolder(self, action=None):
-        selectedFolder = tkfiledialog.askdirectory()
-        if not selectedFolder:
-            return
-        if not os.path.isdir(selectedFolder):
+    # -- files and batches
+    def add_or_open_folder(self, action=None):
+        selected_folder = tkfiledialog.askdirectory()
+        if not selected_folder:
             return
         if action == "add":
-            self._getFileList(Add=selectedFolder)
+            self._reload_files(add=selected_folder)
         else:
-            self._getFileList(Replace=selectedFolder)
-        self._processFilelist()
-        self.onChange()
+            self._reload_files(replace=selected_folder)
 
-    @longrunning
-    @tellstatus(msg="Gathering the files to show")
-    def _getFileList(self, Replace=None, Add=None):
-        pathList = []
-        # determine with which mode we are called
-        # from openFolder
-        if Replace:
-            pathList = [Replace]
-            oldFiles = []
-            self.FODict = {}
-        # from add folder
-        if Add:
-            pathList = [Add]
-            oldFiles = self._fileList
-
-        # from startup
-        if not Replace and not Add:
-            pathList = self.Cfg.get("cmdlinearguments")
-            oldFiles = []
-            self.FODict = {}
-
-        # from startup without arguments
-        if not pathList:
-            oldFiles = []
-            startupFolder = self.Cfg.get("startupfolder")
-            # start empty
-            if not startupFolder:
-                self._fileList = []
-                return
-            pathList = [startupFolder]
-
-        # now we know which folders to search
-        doRecurse = self.Cfg.get("searchinsubfolders")
-        candidates = []
-        for arg in pathList:
-            arg = os.path.abspath(arg)
-            if os.path.isdir(arg):
-                candidates.extend(glob.glob(arg+"/**", recursive=doRecurse))
+    def _reload_files(self, replace=None, add=None):
+        "Gather the files and show the first batch (or the current one when adding)"
+        with self._busy(), self._status("Gathering the files to show"):
+            if replace or add:
+                locations = [replace or add]
             else:
-                candidates.append(arg)
-        self._fileList = [c for c in candidates if os.path.isfile(c)]
-        # check to make sure that the file list is not excessively long
-        # three times more than we can anyway show
-        # probably this means the program was started in the wrong directory
-        # and or recursive was set wrongly
-        if len(self._fileList) > 3*self._maxThumbnails:
-            # just to be safe we truncated the list
-            self._fileList = self._fileList[0:3*self._maxThumbnails]
+                locations = self.cfg.get("cmdlinearguments")
+                if not locations and self.cfg.get("startupfolder"):
+                    locations = [self.cfg.get("startupfolder")]
+            files = self.catalog.find_files(locations, self.cfg.get("searchinsubfolders"))
+            self.catalog.set_files(files, add=bool(add))
+        self._show_batch(self.catalog.batch_index)
 
-        self._fileList.extend(oldFiles)
-        self._fileList = list(set(self._fileList))
+    def _show_batch(self, index):
+        "Load the images of a batch, replacing those of the previous batch"
+        paths = self.catalog.start_batch(index)
+        self._thumbnails.clear()
+        self._load_images(paths)
+        self.on_change()
+        self._update_batch_panel()
+        self._grid.scroll_to_top()
 
-        # split the _fileList into a common and a unique part
-        self._filenameCommon, filenameUniqueList = HF.stringlist2commonunique(self._fileList)
-        self._filenameUniqueDict = {}
-        self._filenameUniqueDict.update(zip(self._fileList, filenameUniqueList))
-
-    @longrunning
-    @tellstatus(msg="Processing file list")
-    def _processFilelist(self):
-        """ Things to do when starting with new image(s)/path"""
-
-        # calculate checksums in multiprocessing
-        self._getChecksums()
-
-        self._createFileobjects()
-        if not self.FODict:
-            self.showInStatusbar("Warning: no files containing image data found")
-
-        # calculate thumbnails in multiprocessing
-        self._setThumbnails()
-
-    def _createFileobjects(self):
-        # Make list of image file objects with all files PIL can read
-        fileObjectList = []
-        # dont create FOs for files that already have a FODict
-        existingfiles = []
-        for fol in self.FODict.values():
-            existingfiles.extend([fo.fullPath for fo in fol])
-
-        missingfilelist = list(set(self._fileList) - set(existingfiles))
-        for FilePath in missingfilelist:
-            ThisFileObject = FO.FileObject(
-                self,
-                FullPath=FilePath,
-                checksumFilenameDict=self._checksumFilenameDict
+    def _load_images(self, paths):
+        "Find the images in the files and make their thumbnails"
+        catalog = self.catalog
+        with self._busy(), self._status("Processing file list"):
+            unknown = catalog.paths_without_checksum(paths)
+            catalog.set_checksums(POOL.compute_checksums(
+                self._pool, unknown, self._progress("Calculating file hash values")
+            ))
+            by_checksum = catalog.paths_by_checksum(paths)
+            loaded = POOL.load_images(
+                self._pool,
+                [(checksum, files[0]) for checksum, files in by_checksum.items()],
+                TN.ThumbnailCache.params(self.cfg),
+                self._progress("Reading the images"),
             )
-            if ThisFileObject.isImage:
-                fileObjectList.append(ThisFileObject)
-                # do checksum hash and thumbnails
-                ThisFileObject.checksum()
+            for checksum, (info, thumbnail) in loaded.items():
+                if info is not None and self._thumbnails.set(checksum, thumbnail):
+                    catalog.add_record(checksum, by_checksum[checksum], info)
+        if not catalog.records:
+            self.show_in_statusbar("Warning: no files containing image data found")
 
-        if not fileObjectList:
-            return
-
-        # transform into a dict based on uniq checksum
-        newFODict = HF.pairlist2dict([(i.checksum(), i) for i in fileObjectList])
-        self.FODict.update(newFODict)
-
-    def _createViewWithoutConditions(self):
-        "Create an overview of all images without conditions"
-        self._removeAllThumbs()
-
-        # because there are no criteria display thumbnails in order
-        # calculate how many thumbs fit in the viewPort
-        self.TopWindow.ThumbPane.update_idletasks()
-        maxW = self.TopWindow.ThumbPane.winfo_width()
-        # 2 extra for the highlight thickness
-        thumbW = self.Cfg.get("thumbnailsize") + 2
-        nx = maxW // thumbW
-
-        # maximum nx*ny thumbs to show
-        thumbToShow = 0
-        for checksum in HF.sortChecksumsByFilename(self.FODict.keys(), self._filenameChecksumDict):
-            if not self.FODict[checksum][0].active:
-                continue
-            X = thumbToShow % nx
-            Y = thumbToShow // nx
-            self._showThumbXY(checksum, X, Y)
-            thumbToShow += 1
-            if thumbToShow >= self._maxThumbnails:
-                break
-
-    def _getMatchingGroups(self):
-        """ given the matching groups returned by each active condition module
-           make a master list of image groups """
-
-        self._matchingGroups = {}
-        matchingGroupDictsList = []
-        MMMatchingGroupDictsList = []
-        activeChecksums = [checksum for checksum, FO in self.FODict.items() if FO[0].active]
-        for cm in self._CMList:
-            if not cm.active:
-                continue
-            thisMatchingGroupDict = cm.matchingGroups(activeChecksums)
-            matchingGroupDictsList.append(thisMatchingGroupDict)
-            if cm.mustMatch.get():
-                MMMatchingGroupDictsList.append(thisMatchingGroupDict)
-
-        matchingGroups = HF.mergeGroupDicts(matchingGroupDictsList)
-
-        if MMMatchingGroupDictsList:
-            matchingGroups = HF.applyMMGroupDicts(matchingGroups, MMMatchingGroupDictsList)
-
-        matchingGroups = HF.removeRedunantSubgroups(matchingGroups)
-
-        self._matchingGroups = matchingGroups
-
-    def _displayMatchingGroups(self):
-        # clear messages from the statusbar
-        self.showInStatusbar("...")
-        sortedGroupsList = HF.sortMatchingGroupsByFilename(
-            self._matchingGroups,
-            self._filenameChecksumDict
+    def _update_batch_panel(self):
+        first, last = self.catalog.batch_range
+        self._batch_panel.show(
+            self.catalog.batch_index,
+            self.catalog.batch_count,
+            first,
+            last,
+            len(self.catalog.all_paths),
         )
-        numThumbsShown = 0
-        for Y, group in enumerate(sortedGroupsList):
-            for X, checksum in enumerate(group):
-                self._showThumbXY(checksum, X, Y)
-                numThumbsShown += 1
-                # no point showing so many
-                if X > 25:
-                    self.showInStatusbar(
-                        "Groups found a group with too many matches: truncated to 25"
-                    )
-                    break
-            if numThumbsShown > self._maxThumbnails:
-                self.showInStatusbar(
-                    f"Warning too many matches: truncated to ~{self._maxThumbnails}"
-                )
-                return
 
-    @longrunning
-    def onChange(self):
-        # put everything to default
-        self._matchingGroups = {}
-        # make sure to clean the interface
-        self._removeAllThumbs()
+    def _go_to_batch(self, index):
+        if 0 <= index < self.catalog.batch_count and index != self.catalog.batch_index:
+            self._show_batch(index)
 
-        # check for active conditions
-        self._someConditionActive = False
-        for cm in self._CMList:
-            if cm.active:
-                self._someConditionActive = True
+    def next_batch(self, *args):
+        self._go_to_batch(self.catalog.batch_index + 1)
+
+    def previous_batch(self, *args):
+        self._go_to_batch(self.catalog.batch_index - 1)
+
+    # -- the thumbnails
+    def on_change(self):
+        "Show the images that are loaded, grouped by the active conditions"
+        with self._busy():
+            if self._matcher.any_active():
+                self._show_matching_groups()
+            else:
+                self._show_all_images()
+
+    def _show_all_images(self):
+        "An overview of all images in order, as many next to each other as fit"
+        self._columns = self._grid.columns()
+        layout = {
+            (i % self._columns, i // self._columns): checksum
+            for i, checksum in enumerate(self.catalog.visible_checksums())
+        }
+        self._grid.show(layout, self.catalog.records, self._thumbnails)
+
+    def _show_matching_groups(self):
+        "Each group of similar images in a row"
+        self.show_in_statusbar("...")
+        records = self.catalog.records
+        groups = self._matcher.groups(records, self.catalog.visible_checksums())
+        rows = sorted(
+            (self.catalog.sorted_checksums(group) for group in groups.values()),
+            key=lambda row: records[row[0]].path
+        )
+        layout = {}
+        warning = ""
+        for y, row in enumerate(rows):
+            if len(row) > _MAX_GROUP_SIZE:
+                warning = f"A group with too many matches is truncated to {_MAX_GROUP_SIZE}"
+                row = row[:_MAX_GROUP_SIZE]
+            layout.update({(x, y): checksum for x, checksum in enumerate(row)})
+            if len(layout) > self.catalog.batch_size:
+                warning = f"Warning too many matches: truncated to ~{self.catalog.batch_size}"
                 break
-        if self._someConditionActive:
-            self._getMatchingGroups()
-            self._displayMatchingGroups()
-        else:
-            self._createViewWithoutConditions()
+        self._grid.show(layout, records, self._thumbnails)
+        if warning:
+            self.show_in_statusbar(warning)
 
-    @longrunning
-    def onThumbElementsChanged(self):
-        for thumbframe in self._TPPositionDict.values():
-            thumbframe.showOptionalElements()
-
-    @longrunning
-    def onThumbParamsChanged(self):
-        # the parameters changed we should regenerate the thumbnails
-        self._setThumbnails()
-        # if one conditions is active just change the shown thumbnails
-        # otherwise recreate the whole interface
-        # including the number of thumbs per line if thumbnailsize changed
-        if self._someConditionActive:
-            for thumbframe in self._TPPositionDict.values():
-                thumbframe.createThumbContent()
-                thumbframe.showOptionalElements()
-        else:
-            self._createViewWithoutConditions()
-
-    def resetThumbnails(self):
-        for foList in self.FODict.values():
-            for fo in foList:
-                fo.active = True
-        self.onChange()
-
-    # functions related to the selected thumbnails
-    def _selectedFOs(self, firstFOOnly=False):
-        lst = []
-        for tp in self._TPPositionDict.values():
-            if tp.selected:
-                if firstFOOnly:
-                    lst.append(self.FODict[tp.checksum][0])
-                else:
-                    lst.extend(self.FODict[tp.checksum])
-        return lst
-
-    def viewSelected(self):
-        fileinfo = [(fo.checksum(), fo.fullPath) for fo in self._selectedFOs(firstFOOnly=True)]
-        if fileinfo:
-            VI.Viewer(Fileinfo=fileinfo, Controller=self)
-
-    def hideSelected(self):
-        for fo in self._selectedFOs():
-            fo.active = False
-        self.onChange()
-
-    def _deleteFile(self, Filename):
-        if self.Cfg.get("gzipinsteadofdelete"):
-            HF.gzipfile(Filename)
-        else:
-            os.remove(Filename)
-
-    def _moveFile(self, fn, dirname):
-        if os.path.dirname(fn) == dirname:
-            return False
-        try:
-            os.rename(
-                fn,
-                os.path.join(dirname, os.path.basename(fn))
+    def _ensure_hashes(self, method, checksums):
+        "Make sure that the hash values for this method are available"
+        records = [self.catalog.records[checksum] for checksum in checksums]
+        if all(method in record.hashes for record in records):
+            return
+        with self._busy(), self._status("Calculating Image Hash values, please be patient"):
+            POOL.ensure_hashes(
+                self._pool, records, method, self._db_connection,
+                self._progress("Calculating image hash values"),
             )
-        except:
-            return False
-        return True
 
-    def moveFOs(self, FOs, **kwargs):
-        # check that a target folder is set
-        # if not give a warning and do nothing
-        targetDir = self._MovePanel.get(**kwargs)
-        if not targetDir:
-            self.showInStatusbar("Warning: no target folder set for moving files")
+    def on_thumb_elements_changed(self):
+        self._grid.show_optional_elements()
+
+    def on_thumb_params_changed(self):
+        "The size, channel or upscaling changed: make the thumbnails again"
+        with self._busy():
+            with self._status("Making file thumbnails, please be patient"):
+                thumbnails = POOL.make_thumbnails(
+                    self._pool,
+                    [(checksum, record.path) for checksum, record in self.catalog.records.items()],
+                    TN.ThumbnailCache.params(self.cfg),
+                    self._progress("Making thumbnails"),
+                )
+                for checksum, thumbnail in thumbnails.items():
+                    if not self._thumbnails.set(checksum, thumbnail):
+                        self.catalog.drop_record(checksum)
+            self.on_change()
+
+    def reset_thumbnails(self):
+        self.catalog.show_all()
+        self.on_change()
+
+    # -- selection
+    def unselect_thumbnails(self, *args):
+        self._grid.unselect_all()
+
+    def toggle_select_all_thumbnails(self, *args):
+        self._grid.toggle_select_all()
+
+    def _selected_records(self):
+        return [self.catalog.records[c] for c in self._grid.selected_checksums()]
+
+    def _records(self, checksums):
+        return [self.catalog.records[c] for c in checksums if c in self.catalog.records]
+
+    # -- actions on images
+    def view_selected(self):
+        records = self._selected_records()
+        if records:
+            VI.Viewer(records=records, controller=self)
+
+    def hide_checksums(self, checksums):
+        self.catalog.hide(checksums)
+        self.on_change()
+
+    def hide_selected(self):
+        self.hide_checksums(self._grid.selected_checksums())
+
+    def _valid_target_dir(self, action, **kwargs):
+        "Return the folder set in the move panel or warn and return None"
+        target_dir = self._move_panel.get(**kwargs)
+        if not target_dir:
+            self.show_in_statusbar(f"Warning: no target folder set for {action} files")
             return None
-        # check that the target folder
-        # if not give a warning and do nothing
-        if not os.path.isdir(targetDir):
-            self.showInStatusbar(
-                f"Warning: target folder {targetDir} for moving files is not valid"
+        if not os.path.isdir(target_dir):
+            self.show_in_statusbar(
+                f"Warning: target folder {target_dir} for {action} files is not valid"
             )
             return None
-        somethingMoved = False
-        for fo in FOs:
-            filename = fo.fullPath
-            checksum = fo.checksum()
-            if self._moveFile(filename, targetDir):
-                if checksum in self.FODict:
-                    del self.FODict[checksum]
-                somethingMoved = True
-        if somethingMoved:
-            self.onChange()
-        return somethingMoved
+        return target_dir
 
-    def deleteFOs(self, FOs, Owner=None):
-        if not Owner:
-            Owner = self.TopWindow
-        somethingDeleted = False
-        mustconfirm = self.Cfg.get("confirmdelete")
-        onlyOneFO = len(FOs) == 1
-        for fo in FOs:
-            filename = fo.fullPath
-            uniqueFilename = self._filenameUniqueDict[filename]
-            checksum = fo.checksum()
-            if mustconfirm:
+    def copy_records(self, records, **kwargs):
+        target_dir = self._valid_target_dir("copying", **kwargs)
+        if not target_dir:
+            return None
+        paths = [path for record in records for path in record.paths]
+        num_copied = sum(self._file_ops.copy(path, target_dir) for path in paths)
+        self.show_in_statusbar(f"Copied {num_copied} of {len(paths)} file(s) to {target_dir}")
+        return num_copied > 0
+
+    def move_records(self, records, **kwargs):
+        target_dir = self._valid_target_dir("moving", **kwargs)
+        if not target_dir:
+            return None
+        something_moved = False
+        for record in records:
+            for path in list(record.paths):
+                if self._file_ops.move(path, target_dir):
+                    self.catalog.remove_path(path)
+                    something_moved = True
+        if something_moved:
+            self.on_change()
+        return something_moved
+
+    def delete_records(self, records, owner=None):
+        owner = owner or self.top_window
+        paths = [path for record in records for path in record.paths]
+        must_confirm = self.cfg.get("confirmdelete")
+        something_deleted = False
+        for path in paths:
+            if must_confirm:
                 answer = CDD.CDDialog(
-                    Owner,
-                    Filename=uniqueFilename,
-                    simple=onlyOneFO
+                    owner,
+                    filename=self.catalog.unique_name(path),
+                    simple=len(paths) == 1
                 ).result
             else:
                 answer = "yes"
             if answer == "abort":
                 break
-            if answer == "no":
-                continue
             if answer == "yestoall":
-                mustconfirm = False
+                must_confirm = False
                 answer = "yes"
-            if answer == "yes":
-                if checksum in self.FODict:
-                    del self.FODict[checksum]
-                somethingDeleted = True
-                self._deleteFile(filename)
+            if answer == "yes" and self._file_ops.delete(path):
+                self.catalog.remove_path(path)
+                something_deleted = True
 
-        if somethingDeleted:
-            self.onChange()
-        return somethingDeleted
+        if something_deleted:
+            self.on_change()
+        return something_deleted
 
-    def deleteSelected(self):
-        self.deleteFOs(self._selectedFOs())
+    def move_checksums(self, checksums):
+        self.move_records(self._records(checksums))
 
-    def moveSelected(self):
-        self.moveFOs(self._selectedFOs())
+    def delete_checksums(self, checksums):
+        self.delete_records(self._records(checksums))
 
-    def unselectThumbnails(self, *args):
-        for tp in self._TPPositionDict.values():
-            tp.select(False)
-        self.lastSelectedXY = None
+    def copy_selected(self):
+        self.copy_records(self._selected_records())
 
-    def toggleSelectAllThumbnails(self, *args):
-        isAllSelected = True
-        for tp in self._TPPositionDict.values():
-            if not tp.selected:
-                isAllSelected = False
-                break
-        if isAllSelected:
-            for tp in self._TPPositionDict.values():
-                tp.select(False)
-        else:
-            for tp in self._TPPositionDict.values():
-                tp.select(True)
+    def move_selected(self):
+        self.move_records(self._selected_records())
 
-        self.lastSelectedXY = None
-
-    def toggleSelectRow(self, Y, value):
-        for tp in self._TPPositionDict.values():
-            if tp.Y == Y:
-                tp.select(value)
-
-    def selectRangeFromLastSelected(self, X, Y):
-        def gridXYLargerOrEqual(c1, c2):
-            (x1, y1) = c1
-            (x2, y2) = c2
-            if y1 > y2:
-                return True
-            if y1 < y2:
-                return False
-            if x1 < x2:
-                return False
-            return True
-
-        if not self.lastSelectedXY:
-            return
-
-        fromXY = self.lastSelectedXY
-        toXY = (X, Y)
-        if gridXYLargerOrEqual(fromXY, toXY):
-            fromXY, toXY = toXY, fromXY
-
-        for tp in self._TPPositionDict.values():
-            if (
-                    gridXYLargerOrEqual((tp.X, tp.Y), fromXY) and
-                    gridXYLargerOrEqual(toXY, (tp.X, tp.Y))
-            ):
-                tp.select(True)
-
-    # some routines related to expensive calculations done in a
-    # multiprocessing pool
-    @tellstatus(msg="Calculating File Hash values, please be patient")
-    def _getChecksums(self):
-        self._checksumFilenameDict = POOL.getChecksums(self._fileList, self._checksumFilenameDict)
-        self._filenameChecksumDict = dict(map(reversed, self._checksumFilenameDict.items()))
-
-    @tellstatus(msg="Making file thumbnails, please be patient")
-    def _setThumbnails(self):
-        checksumThumbDict = POOL.getThumbnails(
-            self.FODict,
-            Thumbsize=self.Cfg.get("thumbnailsize"),
-            channel=self.Cfg.get("channeltoshow"),
-            upscale=self.Cfg.get("upscalethumbnails"),
-        )
-        self.showInStatusbar("...")
-        if not checksumThumbDict:
-            return
-        for checksum, thumb in checksumThumbDict.items():
-            if not thumb:
-                del self.FODict[checksum]
-                continue
-
-            try:
-                pimage = ImageTk.PhotoImage(thumb)
-            except:
-                del self.FODict[checksum]
-                continue
-
-            fo = self.FODict[checksum]
-            for afo in fo:
-                afo._thumbnail = pimage
-
-    @longrunning
-    @tellstatus(msg="Calculating Image Hash values, please be patient")
-    def setHashes(self, hashName=None):
-        POOL.getHashes(self.FODict, hashName, self._DBConnection)
+    def delete_selected(self):
+        self.delete_records(self._selected_records())

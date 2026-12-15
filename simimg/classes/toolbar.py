@@ -10,69 +10,73 @@ import simimg.utils.pillowplus as PP
 class Toolbar(ttk.Frame):
     " A toolbar frame that holds the action buttons"
 
-    def __init__(self, parent, Controller=None):
+    def __init__(self, parent, controller=None):
         super().__init__(parent)
 
-        self.Ctrl = Controller
-        iconpath = self.Ctrl.Cfg.get("iconpath")
-        self.addImg = PP.photoImageOpen(os.path.join(iconpath, "add.png"))
-        self.deleteImg = PP.photoImageOpen(os.path.join(iconpath, "delete.png"))
-        self.moveImg = PP.photoImageOpen(os.path.join(iconpath, "move.png"))
-        self.exitImg = PP.photoImageOpen(os.path.join(iconpath, "exit.png"))
-        self.hideImg = PP.photoImageOpen(os.path.join(iconpath, "hide.png"))
-        self.infoImg = PP.photoImageOpen(os.path.join(iconpath, "info.png"))
-        self.openImg = PP.photoImageOpen(os.path.join(iconpath, "open.png"))
-        self.playImg = PP.photoImageOpen(os.path.join(iconpath, "play.png"))
-        self.refreshImg = PP.photoImageOpen(os.path.join(iconpath, "refresh.png"))
-        self.settingsImg = PP.photoImageOpen(os.path.join(iconpath, "settings.png"))
-        self.uncheckImg = PP.photoImageOpen(os.path.join(iconpath, "uncheck.png"))
+        self.ctrl = controller
+        iconpath = self.ctrl.cfg.get("iconpath")
+        self.add_img = PP.photo_image_open(os.path.join(iconpath, "add.png"))
+        self.copy_img = PP.photo_image_open(os.path.join(iconpath, "copy.png"))
+        self.delete_img = PP.photo_image_open(os.path.join(iconpath, "delete.png"))
+        self.move_img = PP.photo_image_open(os.path.join(iconpath, "move.png"))
+        self.exit_img = PP.photo_image_open(os.path.join(iconpath, "exit.png"))
+        self.hide_img = PP.photo_image_open(os.path.join(iconpath, "hide.png"))
+        self.info_img = PP.photo_image_open(os.path.join(iconpath, "info.png"))
+        self.open_img = PP.photo_image_open(os.path.join(iconpath, "open.png"))
+        self.play_img = PP.photo_image_open(os.path.join(iconpath, "play.png"))
+        self.refresh_img = PP.photo_image_open(os.path.join(iconpath, "refresh.png"))
+        self.settings_img = PP.photo_image_open(os.path.join(iconpath, "settings.png"))
+        self.uncheck_img = PP.photo_image_open(os.path.join(iconpath, "uncheck.png"))
 
-        self.exitButton = ttk.Button(self, image=self.exitImg, style="Picture.TButton", command=self.Ctrl.exitProgram)
-        self.settingsButton = ttk.Button(self, image=self.settingsImg, style="Picture.TButton", command=self.Ctrl.configureProgram)
+        self.exit_button = ttk.Button(self, image=self.exit_img, style="Picture.TButton", command=self.ctrl.exit_program)
+        self.settings_button = ttk.Button(self, image=self.settings_img, style="Picture.TButton", command=self.ctrl.configure_program)
         #
-        self.infoButton = ttk.Button(self, image=self.infoImg, style="Picture.TButton", command=IW.showInfoDialog)
+        self.info_button = ttk.Button(self, image=self.info_img, style="Picture.TButton", command=IW.show_info_dialog)
 
-        self.openButton = ttk.Button(self, image=self.openImg, style="Picture.TButton", command=self._openFolder)
-        self.addButton = ttk.Button(self, image=self.addImg, style="Picture.TButton", command=self._addFolder)
+        self.open_button = ttk.Button(self, image=self.open_img, style="Picture.TButton", command=self._open_folder)
+        self.add_button = ttk.Button(self, image=self.add_img, style="Picture.TButton", command=self._add_folder)
         #
-        self.refreshButton = ttk.Button(self, image=self.refreshImg, style="Picture.TButton", command=self.Ctrl.resetThumbnails)
+        self.refresh_button = ttk.Button(self, image=self.refresh_img, style="Picture.TButton", command=self.ctrl.reset_thumbnails)
 
-        self.uncheckButton = ttk.Button(self, image=self.uncheckImg, style="Picture.TButton", command=self.Ctrl.toggleSelectAllThumbnails)
-        self.deleteButton = ttk.Button(self, image=self.deleteImg, style="Picture.TButton", command=self.Ctrl.deleteSelected)
-        self.moveButton = ttk.Button(self, image=self.moveImg, style="Picture.TButton", command=self.Ctrl.moveSelected)
-        self.hideButton = ttk.Button(self, image=self.hideImg, style="Picture.TButton", command=self.Ctrl.hideSelected)
-        self.playButton = ttk.Button(self, image=self.playImg, style="Picture.TButton", command=self.Ctrl.viewSelected)
+        self.uncheck_button = ttk.Button(self, image=self.uncheck_img, style="Picture.TButton", command=self.ctrl.toggle_select_all_thumbnails)
+        self.copy_button = ttk.Button(self, image=self.copy_img, style="Picture.TButton", command=self.ctrl.copy_selected)
+        self.delete_button = ttk.Button(self, image=self.delete_img, style="Picture.TButton", command=self.ctrl.delete_selected)
+        self.move_button = ttk.Button(self, image=self.move_img, style="Picture.TButton", command=self.ctrl.move_selected)
+        self.hide_button = ttk.Button(self, image=self.hide_img, style="Picture.TButton", command=self.ctrl.hide_selected)
+        self.play_button = ttk.Button(self, image=self.play_img, style="Picture.TButton", command=self.ctrl.view_selected)
 
-        self.exitButton.grid(column=0, row=0)
-        self.settingsButton.grid(column=1, row=0)
+        self.exit_button.grid(column=0, row=0)
+        self.settings_button.grid(column=1, row=0)
         #
-        self.infoButton.grid(column=3, row=0)
+        self.copy_button.grid(column=2, row=0)
+        self.info_button.grid(column=3, row=0)
 
-        self.openButton.grid(column=0, row=1)
-        self.addButton.grid(column=1, row=1)
+        self.open_button.grid(column=0, row=1)
+        self.add_button.grid(column=1, row=1)
         #
-        self.hideButton.grid(column=2, row=1)
-        self.refreshButton.grid(column=3, row=1)
+        self.hide_button.grid(column=2, row=1)
+        self.refresh_button.grid(column=3, row=1)
 
-        self.deleteButton.grid(column=0, row=2)
-        self.moveButton.grid(column=1, row=2)
-        self.uncheckButton.grid(column=2, row=2)
-        self.playButton.grid(column=3, row=2)
+        self.delete_button.grid(column=0, row=2)
+        self.move_button.grid(column=1, row=2)
+        self.uncheck_button.grid(column=2, row=2)
+        self.play_button.grid(column=3, row=2)
 
-        TT.Tooltip(self.addButton, text="Add folder of images")
-        TT.Tooltip(self.deleteButton, text="Delete Selected Images")
-        TT.Tooltip(self.moveButton, text="Move Selected Images")
-        TT.Tooltip(self.exitButton, text="Quit")
-        TT.Tooltip(self.hideButton, text="Hide Selected Images")
-        TT.Tooltip(self.infoButton, text="Quick instructions")
-        TT.Tooltip(self.openButton, text="Open folder of images")
-        TT.Tooltip(self.playButton, text="View Selected Images")
-        TT.Tooltip(self.refreshButton, text="Start fresh with all images shown")
-        TT.Tooltip(self.settingsButton, text="Settings")
-        TT.Tooltip(self.uncheckButton, text="Select/Unselect all images")
+        TT.Tooltip(self.add_button, text="Add folder of images")
+        TT.Tooltip(self.copy_button, text="Copy Selected Images to the selected folder")
+        TT.Tooltip(self.delete_button, text="Delete Selected Images")
+        TT.Tooltip(self.move_button, text="Move Selected Images")
+        TT.Tooltip(self.exit_button, text="Quit")
+        TT.Tooltip(self.hide_button, text="Hide Selected Images")
+        TT.Tooltip(self.info_button, text="Quick instructions")
+        TT.Tooltip(self.open_button, text="Open folder of images")
+        TT.Tooltip(self.play_button, text="View Selected Images")
+        TT.Tooltip(self.refresh_button, text="Start fresh with all images shown")
+        TT.Tooltip(self.settings_button, text="Settings")
+        TT.Tooltip(self.uncheck_button, text="Select/Unselect all images")
 
-    def _openFolder(self, *args):
-        self.Ctrl.addOrOpenFolder(action="open")
+    def _open_folder(self, *args):
+        self.ctrl.add_or_open_folder(action="open")
 
-    def _addFolder(self, *args):
-        self.Ctrl.addOrOpenFolder(action="add")
+    def _add_folder(self, *args):
+        self.ctrl.add_or_open_folder(action="add")

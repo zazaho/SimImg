@@ -1,6 +1,6 @@
 from tkinter import messagebox as tkmessagebox
 
-def showInfoDialog():
+def show_info_dialog():
     """ show basic info about this program """
     msg = """
 SiMilar ImaGe finder:
@@ -20,5 +20,10 @@ The workflow is as follows:
 * Select images by clicking on the thumbnail (background turns blue)
 * Click the play button to inspect the selected images
 * Click the delete button to delete selected images
+* Click the copy or move button to copy or move selected images to the
+  folder chosen in the Move / Copy panel (Ctrl-c, Ctrl-m)
+
+Large collections are loaded in batches. Use the < and > buttons
+in the Batch panel (Ctrl-p, Ctrl-n) to load another batch.
     """
     tkmessagebox.showinfo("Information", msg)

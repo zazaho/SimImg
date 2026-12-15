@@ -10,26 +10,26 @@ class DelayedScale(ttk.Scale):
         self.realcommand = command
         self._step = int(resolution) if resolution else 1
         super().__init__(parent, *args, command=self._command, **kwargs)
-        self.bind("<ButtonPress-1>", self._scalePressed)
-        self.bind("<ButtonRelease-1>", self._scaleReleased)
-        self.bind("<Key-Left>", self._leftPressed)
-        self.bind("<Key-Right>", self._rightPressed)
-        self.bind("<ButtonPress-1>", self._scalePressed)
-        self._mouseIsPressed = False
+        self.bind("<ButtonPress-1>", self._scale_pressed)
+        self.bind("<ButtonRelease-1>", self._scale_released)
+        self.bind("<Key-Left>", self._left_pressed)
+        self.bind("<Key-Right>", self._right_pressed)
+        self.bind("<ButtonPress-1>", self._scale_pressed)
+        self._mouse_is_pressed = False
 
-    def _leftPressed(self, *args):
+    def _left_pressed(self, *args):
         self.set(int(self.get()-self._step))
         return "break"
 
-    def _rightPressed(self, *args):
+    def _right_pressed(self, *args):
         self.set(int(self.get()+self._step))
         return "break"
 
-    def _scalePressed(self, *args):
-        self._mouseIsPressed = True
+    def _scale_pressed(self, *args):
+        self._mouse_is_pressed = True
 
-    def _scaleReleased(self, *args):
-        self._mouseIsPressed = False
+    def _scale_released(self, *args):
+        self._mouse_is_pressed = False
         self._command()
 
     def _command(self, *args):
@@ -39,7 +39,7 @@ class DelayedScale(ttk.Scale):
             super().set(rval)
             return
         self.mousedowncommand()
-        if self._mouseIsPressed:
+        if self._mouse_is_pressed:
             return
         if self.realcommand:
             self.realcommand()
@@ -59,50 +59,50 @@ class LabelScale(ttk.Frame):
     def __init__(self, parent, *args, **kwargs):
         super().__init__(parent)
 
-        self._Label = ttk.Label(self, text="")
-        self._Label.pack()
+        self._label = ttk.Label(self, text="")
+        self._label.pack()
 
-        self._Scale = DelayedScale(self, *args, **kwargs)
-        self._Scale.pack()
-        self._Scale.mousedowncommand = self._updateLabel
-        self._Label.config(text=self._int2label(self._Scale.get()))
+        self._scale = DelayedScale(self, *args, **kwargs)
+        self._scale.pack()
+        self._scale.mousedowncommand = self._update_label
+        self._label.config(text=self._int2label(self._scale.get()))
 
     def _int2label(self, i):
         return str(i)
 
-    def _updateLabel(self):
-        self._Label.config(text=self._int2label(self._Scale.get()))
+    def _update_label(self):
+        self._label.config(text=self._int2label(self._scale.get()))
 
     def get(self):
-        return self._Scale.get()
+        return self._scale.get()
 
     def set(self, val):
-        self._Label.config(text=self._int2label(val))
-        self._Scale.set(val)
+        self._label.config(text=self._int2label(val))
+        self._scale.set(val)
 
     def focus_set(self):
-        self._Scale.focus_set()
+        self._scale.focus_set()
 
     def config(self, *args, **kwargs):
-        self._Scale.config(*args, **kwargs)
+        self._scale.config(*args, **kwargs)
 
     def bind(self, *args, **kwargs):
-        self._Scale.bind(*args, **kwargs)
+        self._scale.bind(*args, **kwargs)
 
 
 class TextScale(LabelScale):
     "A scale widget (slider) with text rather than numerical labels"
 
-    def __init__(self, parent, *args, textLabels=None, **kwargs):
-        self.textLabels = textLabels
-        super().__init__(parent, *args, from_=0, to=len(self.textLabels)-1, **kwargs)
+    def __init__(self, parent, *args, text_labels=None, **kwargs):
+        self.text_labels = text_labels
+        super().__init__(parent, *args, from_=0, to=len(self.text_labels)-1, **kwargs)
 
     def _int2label(self, i):
-        return self.textLabels[i]
+        return self.text_labels[i]
 
     def get(self):
-        return self._int2label(self._Scale.get())
+        return self._int2label(self._scale.get())
 
     def set(self, val):
-        self._Label.config(text=val)
-        self._Scale.set(self.textLabels.index(val))
+        self._label.config(text=val)
+        self._scale.set(self.text_labels.index(val))
